@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OOHDASH-169 design prototype: permanent Override guide menu entry</title>
+<style>
+/* OOH Dashboard — design-spec §1 (Airedale IoT family palette, Ant Design patterns) */
+:root{
+  --primary:#594AE2;--primary-dark:#4338CA;--primary-light:#EEF2FF;
+  --success:#10B981;--success-light:#D1FAE5;
+  --warning:#F59E0B;--warning-light:#FEF3C7;
+  --danger:#EF4444;--danger-light:#FEE2E2;
+  --info:#3B82F6;--info-light:#DBEAFE;
+  --surface:#FFFFFF;--surface-variant:#F8FAFC;--background:#F1F5F9;
+  --sidebar-bg:#1E293B;--sidebar-text:#94A3B8;--sidebar-active:#334155;
+  --text-primary:#1E293B;--text-secondary:#64748B;--text-disabled:#94A3B8;
+  --border:#E2E8F0;
+  --urgency-critical:#DC2626;--urgency-critical-bg:#FEF2F2;
+  --radius-sm:6px;--radius-md:8px;--radius-lg:12px;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.05);--shadow-md:0 4px 6px -1px rgba(0,0,0,.1);--shadow-lg:0 10px 15px -3px rgba(0,0,0,.1);
+  --mono:ui-monospace,Consolas,'Cascadia Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:22px;color:var(--text-primary);background:var(--background)}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit}
+.mono{font-family:var(--mono);font-size:12.5px;font-weight:500}
+.app{display:flex;min-height:100vh}
+.sidebar{width:240px;background:var(--sidebar-bg);color:var(--sidebar-text);display:flex;flex-direction:column;position:fixed;top:0;bottom:0;left:0;z-index:20}
+.sidebar .brand{padding:20px 20px 16px;color:#fff;font-weight:700;font-size:16px;letter-spacing:.2px;border-bottom:1px solid #33415555}
+.sidebar .brand small{display:block;font-weight:400;font-size:11.5px;color:var(--sidebar-text);margin-top:2px}
+.nav{padding:12px 8px;flex:1}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;margin-bottom:2px}
+.nav button:hover{background:var(--sidebar-active);color:#fff}
+.nav button.active{background:var(--sidebar-active);color:#fff;font-weight:600}
+.sidebar .foot{padding:14px 16px;border-top:1px solid #33415555;font-size:12.5px}
+.opchip{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.opchip .avatar{width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
+.opchip .nm{color:#fff;font-weight:600;line-height:16px}
+.opchip .rl{font-size:11.5px;line-height:14px}
+.main{margin-left:240px;flex:1;display:flex;flex-direction:column;min-width:0}
+.topbar{height:52px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:16px;padding:0 24px;position:sticky;top:0;z-index:10}
+.topbar .ctx{font-weight:600}
+.topbar .ver{margin-left:auto;color:var(--text-disabled);font-size:12px}
+.banner{padding:8px 24px;font-size:13.5px;font-weight:500;display:flex;align-items:center;gap:10px}
+.banner.kill{background:var(--danger-light);color:#991B1B;border-bottom:1px solid #FECACA}
+/* R8/S10: control-is-live signal — an ENABLED state (green), deliberately distinct from the red .kill block. */
+.banner.live{background:var(--success-light);color:#065F46;border-bottom:1px solid #A7F3D0}
+.banner.notice{background:var(--info-light);color:#1E40AF;border-bottom:1px solid #BFDBFE}
+.content{padding:18px 24px;max-width:1240px;width:100%;margin:0 auto}
+.content.narrow{max-width:760px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-sm);padding:18px;margin-bottom:12px}
+.card.tight{padding:12px 14px;margin-bottom:10px}
+.card h2{font-size:18px;line-height:26px;font-weight:600;margin-bottom:4px}
+.card h3{font-size:14.5px;line-height:20px;font-weight:600;margin-bottom:6px}
+.sub{color:var(--text-secondary);font-size:13px}
+.small{font-size:12.5px;line-height:17px;color:var(--text-secondary)}
+.btn{border:1px solid var(--border);background:var(--surface);color:var(--text-primary);border-radius:var(--radius-md);padding:8px 16px;font-weight:500;font-size:14px}
+.btn:hover{border-color:var(--primary);color:var(--primary)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-dark);color:#fff}
+.btn.big{padding:12px 22px;font-size:15px}
+.btn.link{border:none;background:none;color:var(--primary);padding:4px 6px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;border-radius:var(--radius-sm);padding:1px 7px;line-height:17px;white-space:nowrap}
+.tag.green{background:var(--success-light);color:#065F46}
+.tag.amber{background:var(--warning-light);color:#92400E}
+.tag.red{background:var(--danger-light);color:#991B1B}
+.tag.blue{background:var(--info-light);color:#1E40AF}
+.tag.grey{background:#F1F5F9;color:var(--text-secondary)}
+.tag.violet{background:var(--primary-light);color:var(--primary-dark)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.alert{border-radius:var(--radius-md);padding:11px 14px;font-size:13.5px;margin:10px 0;line-height:20px}
+.alert.warn{background:var(--warning-light);color:#92400E}
+.alert.err{background:var(--danger-light);color:#991B1B}
+.alert.info{background:var(--info-light);color:#1E40AF}
+.alert.ok{background:var(--success-light);color:#065F46}
+table.tbl{width:100%;border-collapse:collapse;font-size:13px}
+table.tbl th{text-align:left;color:var(--text-secondary);font-size:11px;text-transform:uppercase;letter-spacing:.4px;font-weight:600;padding:5px 8px;border-bottom:1px solid var(--border)}
+table.tbl td{padding:6px 8px;border-bottom:1px solid var(--surface-variant);vertical-align:middle}
+table.tbl tr:last-child td{border-bottom:none}
+table.tbl tr.rowoff td{background:var(--danger-light)}
+.searchwrap{position:relative}
+.searchwrap input{width:100%;height:46px;border:1.5px solid var(--border);border-radius:var(--radius-md);padding:0 16px;font-size:15px;outline:none}
+.searchwrap input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+.sresults{position:absolute;top:50px;left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-lg);z-index:15;overflow:hidden}
+.sresults .ri{display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--surface-variant)}
+.sresults .ri:hover,.sresults .ri.sel{background:var(--primary-light)}
+.sresults .empty{padding:14px;color:var(--text-secondary);font-size:13.5px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 12px;cursor:pointer;transition:all .15s ease-out}
+.tile:hover{border-color:var(--primary);box-shadow:var(--shadow-md)}
+.tile .tt{font-weight:600;font-size:13.5px;line-height:18px}
+.tile .td{font-size:11.5px;color:var(--text-secondary);line-height:15px;margin-top:2px}
+.issueinput{width:100%;height:44px;border:1.5px solid var(--border);border-radius:var(--radius-md);padding:0 14px;font-size:14.5px;outline:none;margin-bottom:10px}
+.issueinput:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+.sugg{margin:-2px 0 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--text-secondary)}
+.wsgrid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:12px;align-items:start}
+
+.flowpanel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-md);overflow:hidden}
+.flowhead{padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;background:var(--surface-variant)}
+.flowbody{padding:18px}
+.flowfoot{padding:8px 18px;border-top:1px solid var(--border);display:flex;align-items:center;gap:12px;font-size:12px;color:var(--text-secondary)}
+.stepdone{display:flex;gap:8px;align-items:center;color:var(--text-secondary);font-size:13px;padding:5px 0;border-bottom:1px dashed var(--surface-variant)}
+.stepdone .tick{color:var(--success);font-weight:700}
+.stepq{font-size:15px;font-weight:600;margin:14px 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1.5px solid var(--border);background:var(--surface);border-radius:var(--radius-md);padding:9px 16px;font-size:14px;font-weight:500;cursor:pointer;min-height:40px}
+.chip:hover{border-color:var(--primary);color:var(--primary)}
+.chip.sel{border-color:var(--primary);background:var(--primary-light);color:var(--primary-dark);font-weight:600}
+.chip.p1{border-color:var(--danger);color:#991B1B;background:var(--surface);font-weight:600}
+.chip.p1:hover{background:var(--danger-light);border-color:var(--danger);color:#991B1B}
+.chip:disabled,.chip:disabled:hover{opacity:.5;cursor:not-allowed;border-color:var(--border);color:inherit;background:var(--surface)}
+.p1-explainer{font-size:13px;line-height:19px;color:var(--text-secondary);border-left:3px solid var(--danger);padding:6px 12px;margin:12px 0 4px}
+.p1-explainer p{margin:0 0 4px}
+.p1-blocked-note{color:#991B1B;margin:4px 0 8px}
+.zoneread{border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 14px;margin:8px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.zoneread .t{font-size:20px;font-weight:700}
+.reco{border:1.5px solid var(--border);border-radius:var(--radius-lg);padding:16px;margin:12px 0;background:var(--surface-variant)}
+.reco b.hd{display:block;font-size:15px;margin-bottom:6px}
+.outcome{border-radius:var(--radius-lg);padding:16px;margin-top:14px}
+.outcome.applied{background:var(--success-light)}
+.outcome.captured{background:var(--info-light)}
+.outcome.p1{background:var(--urgency-critical-bg);border:1px solid #FECACA}
+.outcome.scope{background:#F1F5F9}
+.outcome.noaction{background:#F1F5F9;border:1px dashed var(--border)}
+.outcome h3{margin-bottom:6px;font-size:15px}
+.outbtns{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.callsofar{background:var(--surface-variant);border-radius:var(--radius-md);padding:8px 12px;margin-bottom:10px;font-size:13px}
+.overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:40;display:flex;align-items:center;justify-content:center;padding:20px}
+.modal{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);width:520px;max-width:100%;max-height:92vh;overflow:auto}
+.modal .mh{padding:16px 20px;border-bottom:1px solid var(--border);font-weight:600;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.modal .mb{padding:20px}
+.modal .mf{padding:14px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px}
+.target{background:var(--surface-variant);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:16px;font-size:13.5px}
+/* B0/R0 · C9 — site identity is the most prominent element of the confirm target */
+.target-identity .target-name,.target .target-name{font-size:22px;font-weight:700;line-height:1.2;display:block}
+.target-tech{font-size:12.5px;color:var(--text-disabled);margin-top:4px}
+.target-identity.unverified .target-name{font-size:15px;font-weight:600}
+.muted{color:var(--text-disabled)}
+.stepper{display:flex;align-items:center;gap:14px;justify-content:center;margin:14px 0 6px}
+.stepper button{width:48px;height:48px;border-radius:var(--radius-md);border:1.5px solid var(--border);background:var(--surface);font-size:22px;font-weight:700;color:var(--primary)}
+.stepper button:hover{border-color:var(--primary)}
+.stepper button:disabled{color:var(--text-disabled)}
+.stepper .val{font-size:34px;font-weight:700;min-width:110px;text-align:center}
+.guard{text-align:center;font-size:12.5px;color:var(--text-secondary)}
+.syncsteps{display:flex;align-items:center;gap:8px;margin:16px 0}
+.ss{flex:1;text-align:center;padding:10px 6px;border-radius:var(--radius-md);background:var(--surface-variant);font-size:12.5px;font-weight:600;color:var(--text-disabled)}
+.ss.on{background:var(--primary-light);color:var(--primary-dark)}
+.ss.ok{background:var(--success-light);color:#065F46}
+.ss.bad{background:var(--danger-light);color:#991B1B}
+.ss.wait{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:95vw;background:var(--surface);box-shadow:var(--shadow-lg);z-index:45;display:flex;flex-direction:column}
+.drawer .dh{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.drawer .db{padding:20px;overflow:auto;flex:1}
+.timeline{border-left:2px solid var(--border);margin-left:6px;padding-left:16px}
+.tlitem{position:relative;padding-bottom:14px}
+.tlitem:before{content:'';position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--primary)}
+.tlitem .tw{font-size:11.5px;color:var(--text-disabled)}
+#toasts{position:fixed;top:16px;right:16px;z-index:60;display:flex;flex-direction:column;gap:8px}
+.toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--success);border-radius:var(--radius-md);box-shadow:var(--shadow-lg);padding:12px 16px;font-size:13.5px;min-width:280px;animation:slidein .2s ease-out}
+@keyframes slidein{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.tabs button{border:none;background:none;padding:9px 14px;font-size:14px;font-weight:500;color:var(--text-secondary);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
+.tabs .cnt{background:var(--surface-variant);border-radius:9px;padding:0 6px;font-size:11.5px;margin-left:5px}
+.sw{position:relative;width:40px;height:22px;border-radius:11px;background:#CBD5E1;border:none;transition:background .15s}
+.sw.on{background:var(--success)}
+.sw.off{background:var(--danger)}
+.sw:after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on:after{left:20px}
+.formrow{margin-bottom:12px}
+.formrow label{display:block;font-size:12.5px;font-weight:600;margin-bottom:4px;color:var(--text-secondary)}
+.formrow input,.formrow textarea,.formrow select{width:100%;border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;outline:none}
+.formrow input:focus,.formrow textarea:focus{border-color:var(--primary)}
+.scopelist li{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--surface-variant);font-size:13px}
+
+
+/* OOHDASH-144: new agent-screen standard (§8.1) */
+/* Automatic-log notification (§9.3) */
+.autolog{background:#EFF6FF;border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:10px 14px;font-size:13.5px;margin:10px 0;color:#1E40AF;line-height:20px}
+/* Check and log wrap-up panel (§9) */
+.wrapup{border:1.5px solid var(--border);border-radius:var(--radius-lg);padding:16px;margin:12px 0;background:var(--surface)}
+.wrapup h3{font-size:16px;font-weight:700;margin-bottom:12px}
+.wrapup .wu-section{margin-bottom:10px;font-size:14px;line-height:22px}
+.wrapup .wu-section strong{display:block;font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px}
+.wrapup .wu-actions li{list-style:none;padding:3px 0;color:var(--text-primary)}
+/* boost-hold banner row (§10.1) */
+.hold-banner{background:var(--info-light);border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:12px 16px;margin-bottom:10px}
+.hold-banner .hb-title{font-weight:600;font-size:14px;color:#1E40AF;margin-bottom:8px}
+.hold-banner .hb-row{display:flex;align-items:center;gap:10px;padding:4px 0;flex-wrap:wrap;font-size:13.5px}
+.hold-banner .hb-row .hb-state{flex:1;min-width:0}
+/* Notes box CSS classes (§11, replaces inline styles in notes.js) */
+:root{--notes-accent:#C7D2FE}
+.notes-group{background:var(--surface-variant);border:1px solid var(--border);border-left:3px solid var(--notes-accent);border-radius:var(--radius-md);padding:10px 14px;margin:10px 0}
+.notes-label{font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:5px}
+.notes-input{width:100%;border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;font:inherit;font-size:14px;line-height:22px;resize:vertical;outline:none;background:var(--surface);color:var(--text-primary)}
+.notes-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+
+.notes-counter{font-size:11.5px;color:var(--text-secondary);text-align:right;margin-top:3px}
+
+/* OOHDASH-159 rev 4: app-wide text key */
+/* Script: green "Say to the customer" box — read out word for word, one per step */
+.say{background:#ECFDF5;border-left:5px solid #047857;border-radius:0 var(--radius-md) var(--radius-md) 0;padding:11px 14px;font-size:15.5px;font-style:normal;margin:10px 0;line-height:23px;color:var(--text-primary)}
+.say .say-label{display:block;font-size:12px;font-weight:700;color:#047857;margin-bottom:5px;letter-spacing:.2px}
+.say p{margin:0 0 6px}
+.say p:last-child{margin-bottom:0}
+.say .say-ask{margin-top:8px;padding-top:8px;border-top:1px solid #A7F3D0;font-weight:500}
+.say .say-ask b{color:#047857}
+/* Agent background: blue "For you" box — never read out, never offers a choice */
+.gtk{background:#EFF6FF;border-left:3px solid #60A5FA;border-radius:0 var(--radius-md) var(--radius-md) 0;padding:9px 13px;font-size:14px;color:#1E3A8A;margin:8px 0;line-height:20px}
+.gtk .gtk-label{display:block;font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:3px}
+.gtk.ok { background: #D1FAE5; border-left-color: #10B981; color: #065F46; }
+.gtk.ok .gtk-label { color: #059669; }
+.gtk.warn { background: #FEF3C7; border-left-color: #F59E0B; color: #92400E; }
+.gtk.warn .gtk-label { color: #D97706; }
+/* Values taken from the site */
+.dyn{background:#FEF08A;border-bottom:1.5px dashed #A16207;font-weight:700;padding:0 2px;border-radius:2px;font-style:normal}
+/* Ticket text */
+.ticketbox{background:#fff;border:1.5px dashed #94A3B8;border-radius:var(--radius-md);padding:10px 14px;margin:10px 0;font-size:14px;line-height:21px}
+.ticketbox .tb-label{display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:5px}
+.ticketbox .tb-subject{font-weight:600}
+.ticketbox .tb-detail{margin-top:4px;color:var(--text-primary)}
+/* Warning: directly above every button that logs a ticket or switches equipment */
+.warnbox{background:#FEF2F2;border:1.5px solid #B91C1C;border-radius:var(--radius-md);padding:9px 13px;margin:12px 0 8px;font-size:14px;line-height:20px;color:#7F1D1D}
+.warnbox b{color:#B91C1C}
+.p1warn{border:1.5px solid #B91C1C;border-radius:var(--radius-md);margin:12px 0 8px;overflow:hidden;background:#FEF2F2}
+.p1warn .p1warn-head{background:#B91C1C;color:#fff;font-weight:700;padding:7px 13px;font-size:14.5px}
+.p1warn .p1warn-body{padding:8px 13px;color:#7F1D1D;font-size:14px}
+.btn.danger{background:#B91C1C;border-color:#B91C1C;color:#fff;font-weight:600}
+.btn.danger:hover{background:#991B1B;border-color:#991B1B;color:#fff}
+/* After-action card: one neutral card for every outcome */
+.outcome.after{background:#fff;border:1px solid #CBD5E1;padding:0;overflow:hidden}
+.outcome.after .after-head{background:#1E293B;color:#fff;font-weight:600;font-size:15px;padding:9px 14px;display:flex;align-items:center;gap:10px}
+.outcome.after .after-head .tktbadge{margin-left:auto;background:#fff;color:#1E293B;border-radius:var(--radius-sm);padding:1px 8px;font-size:13px;font-weight:700;white-space:nowrap}
+.outcome.after .after-body{padding:10px 14px 12px}
+.outcome.after .after-line{margin:0 0 4px}
+/* What we know so far */
+.known{background:#fff;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 12px;margin-bottom:12px}
+.known .known-title{font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px}
+.known ul{margin:0;padding:0}
+.known li{list-style:none}
+.known .stepdone{font-size:13px;color:var(--text-primary);padding:3px 0}
+.known .kicon{width:20px;flex-shrink:0;text-align:center}
+/* Site status: amber strip */
+.statusstrip{background:#FFFBEB;border:1px solid #FCD34D;border-left:5px solid #D97706;border-radius:var(--radius-md);padding:9px 13px;margin:0 0 10px;font-size:13.5px;line-height:20px;color:#78350F}
+.alert.amber{background:#FFFBEB;border:1px solid #FCD34D;border-left:5px solid #D97706;color:#78350F}
+.stepq.agentq{font-size:15px}
+/* ---- OOHDASH-159 rev 5 ---- */
+/* c: customer answers have their own look (teal, rounded "speech" pills) and a label above every set */
+.answers{margin:8px 0 6px}
+.answers .ans-label{font-size:12px;font-weight:700;color:#0E7490;margin-bottom:5px;letter-spacing:.2px}
+.chip.ans{border:1.5px solid #0E7490;background:#ECFEFF;color:#164E63;border-radius:999px;padding:8px 16px}
+.chip.ans:hover{background:#CFFAFE;border-color:#0E7490;color:#164E63}
+.chip.ans.sel{background:#0E7490;border-color:#0E7490;color:#fff}
+.chip.ans .dyn{background:transparent;border-bottom-color:#0E7490}
+/* b: dynamic names signpost */
+.fromlist{font-size:13px;line-height:19px;color:#1E3A8A;background:#EFF6FF;border:1px dashed #60A5FA;border-radius:var(--radius-md);padding:6px 10px;margin:4px 0 2px}
+/* K1 guide link + A1 ticket links */
+.guidelink{font-weight:600;color:#1D4ED8;text-decoration:underline}
+.tktlink{font-weight:700;color:inherit;text-decoration:underline}
+.outcome.after .after-head .tktbadge .tktlink{color:#1E293B}
+.outcome.after .after-kicker{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;opacity:.75;margin-right:4px}
+.siteticket{display:block}
+.siteticket .tktrow{display:flex;gap:6px;align-items:center;color:inherit;text-decoration:none}
+.siteticket .tktrow:hover{color:var(--primary)}
+/* E1: one end-of-call block, with the publish note */
+.endblock{border-top:1px solid var(--border);margin-top:14px;padding-top:10px}
+.endblock .endnote{font-size:13px;line-height:19px;color:var(--text-secondary);margin:0 0 8px}
+.schedcollect .formrow{margin-top:8px}
+.schedcollect input,.schedcollect textarea{width:100%;border:1.5px solid var(--border);border-radius:6px;padding:7px 10px;font:inherit}
+
+/* ---- OOHDASH-146 D16 (B36): the permanent caller banner. Neutral card tokens; never takes colour from P1 or error states. ---- */
+.callbanner{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;background:var(--surface-variant);border:1px solid var(--border);border-radius:var(--radius-md);padding:7px 12px;margin:0 0 10px;font-size:13px;line-height:22px;position:sticky;top:52px;z-index:5;color:var(--text-primary)}
+.callbanner .cb-who{min-width:0}
+.callbanner .cb-site{margin-left:auto;min-width:0;color:var(--text-primary)}
+.callbanner .cb-quiet{color:var(--text-secondary)}
+.callbanner .cb-add{font-size:12.5px;padding:2px 4px;margin:0}
+.cd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+@media print{.callbanner{position:static;border:1px solid #999}}
+/* ---- OOHDASH-146 R1 (B17): the kitchen one-off banner on the site screen ---- */
+.oneoff-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--info-light);border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:10px 14px;margin-bottom:10px;color:#1E40AF;font-weight:500}
+.oneoff-banner .btn{margin-left:auto}
+
+.frame.mobile .wsgrid{grid-template-columns:minmax(0,1fr)}
+.frame.mobile .tiles{grid-template-columns:repeat(2,1fr)}
+
+.frame.mobile .sidebar{width:100%;height:56px;bottom:0;top:auto;flex-direction:row;align-items:center}
+.frame.mobile .sidebar .brand,.frame.mobile .sidebar .foot{display:none}
+.frame.mobile .nav{display:flex;padding:6px;flex:1}
+.frame.mobile .main{margin-left:0;padding-bottom:64px}
+.frame.mobile .wsgrid{grid-template-columns:minmax(0,1fr)}
+.frame.mobile .modal{width:100%;max-height:100vh;border-radius:0}
+
+.frame.mobile .notes-input{font-size:16px}
+
+.frame.mobile .callbanner{flex-wrap:nowrap;gap:2px 8px;padding:4px 10px;font-size:12.5px;overflow:hidden}
+.frame.mobile .callbanner .cb-who{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frame.mobile .callbanner .cb-site,.frame.mobile .callbanner .cb-role{display:none}
+.frame.mobile .callbanner .cb-add{flex:0 0 auto}
+
+
+:root{--proto-h:92px}
+html,body{height:100%;overflow:hidden;background:#CBD5E1}
+#protobar{position:fixed;top:0;left:0;right:0;z-index:1000;background:#0F172A;color:#E2E8F0;font:13px/20px Inter,system-ui,sans-serif;padding:8px 16px;box-shadow:0 2px 8px #0006}
+#protobar .row{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:center}
+#protobar b.t{color:#fff}
+#protobar .grp{display:flex;align-items:center;gap:6px}
+#protobar .grp>span{color:#94A3B8}
+#protobar .seg{display:inline-flex;border:1px solid #475569;border-radius:6px;overflow:hidden}
+#protobar .seg button{background:none;border:0;color:#CBD5E1;padding:3px 11px;font:inherit}
+#protobar .seg button[aria-pressed=true]{background:#2563EB;color:#fff;font-weight:600}
+#protobar .seg button:focus-visible,#protobar #pbtog:focus-visible{outline:2px solid #fff;outline-offset:1px}
+#protobar .note{margin-top:4px;color:#FDE68A}
+#pbtog{margin-left:auto;background:none;border:1px solid #475569;color:#E2E8F0;border-radius:6px;padding:2px 10px;font:inherit}
+#protobar.collapsed .grp,#protobar.collapsed .note{display:none}
+.frame{position:relative;transform:translateZ(0);overflow:hidden;margin:var(--proto-h) auto 0;height:calc(100vh - var(--proto-h));background:var(--background,#F8FAFC)}
+.frame.mobile{width:420px;height:min(780px,calc(100vh - var(--proto-h) - 16px));margin-top:calc(var(--proto-h) + 8px);border:10px solid #0F172A;border-radius:24px;box-sizing:content-box}
+.frame .app{display:flex;height:100%;min-height:0}
+.frame .main{height:100%;overflow:auto}
+.frame .sidebar{top:0;bottom:0}
+.frame.mobile .sidebar{top:auto;bottom:0}
+/* OOHDASH-169 new entry */
+.nav a.navlink{display:flex;align-items:center;gap:10px;width:100%;text-align:left;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;line-height:22px;margin-bottom:2px;text-decoration:none;box-sizing:border-box}
+.nav a.navlink:hover{background:var(--sidebar-active);color:#fff}
+.nav a.navlink:focus-visible{outline:2px solid #93C5FD;outline-offset:-2px;color:#fff}
+.nav a.navlink .nl-text{flex:1;min-width:0}
+.nav a.navlink .l1{display:block}
+.nav a.navlink small{display:block;font-size:11.5px;line-height:15px;color:var(--sidebar-text)}
+.nav a.navlink .ext{font-size:13px;opacity:.8}
+.nav a.navlink .lbl-short{display:none}
+.nav-guide{border-top:1px solid #33415555;margin-top:8px;padding-top:8px}
+.frame.pA .guide-B,.frame.pB .guide-A{display:none}
+.frame.mobile .nav-guide{border-top:0;border-left:1px solid #33415555;margin:0 0 0 4px;padding:0 0 0 4px;flex:0 0 24%;min-width:0}
+.frame.mobile .nav a.navlink .lbl-long,.frame.mobile .nav a.navlink small,.frame.mobile .nav a.navlink .ext{display:none}
+.frame.mobile .nav a.navlink .lbl-short{display:inline}
+.frame.mobile .nav a.navlink{margin-bottom:0}
+
+</style></head><body>
+<div id="protobar" role="region" aria-label="Prototype controls">
+ <div class="row"><b class="t">OOHDASH-169 prototype</b>
+  <div class="grp"><span>Screen</span><div class="seg" data-g="screen"><button data-v="home" aria-pressed="true">Home</button><button data-v="mid" aria-pressed="false">Mid-flow</button></div></div>
+  <div class="grp"><span>Placement</span><div class="seg" data-g="place"><button data-v="A" aria-pressed="true">A (recommended, bottom)</button><button data-v="B" aria-pressed="false">B (after Tonight)</button></div></div>
+  <div class="grp"><span>Width</span><div class="seg" data-g="width"><button data-v="desk" aria-pressed="true">Desktop</button><button data-v="mobile" aria-pressed="false">Mobile</button></div></div>
+  <button id="pbtog" aria-expanded="true">Hide controls</button></div>
+ <div class="note">Clicking the guide entry opens the guide in a new tab; the flow behind it stays as it was.</div>
+</div>
+<div id="frame" class="frame pA desk"></div>
+<template id="t-home">
+<div class="app">
+ <div class="sidebar">
+  <div class="brand">OOH Dashboard<small>Lighthouse out-of-hours support</small></div>
+  <div class="nav">
+   <button data-testid="nav-home" class="active">📞 New Call</button>
+   <button data-testid="nav-callback" class="">↩️ Callback Lookup</button>
+   <button data-testid="nav-tonight" class="">🌙 Tonight</button>
+   <a class="navlink guide-B" data-testid="nav-override-guide" href="OOHDASH-169-design-guide.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="nl-text"><span class="l1">📘 <span class="lbl-long">Override guide</span><span class="lbl-short">Guide</span></span></span><span class="ext" aria-hidden="true">↗</span></a>
+   <div class="nav-guide guide-A"><a class="navlink" data-testid="nav-override-guide" href="OOHDASH-169-design-guide.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="nl-text"><span class="l1">📘 <span class="lbl-long">Override guide</span><span class="lbl-short">Guide</span></span><small>PowerPause · opens in a new tab</small></span><span class="ext" aria-hidden="true">↗</span></a></div>
+   
+  </div>
+  <div class="foot">
+   <div class="opchip"><div class="avatar">AM</div>
+    <div><div class="nm" data-testid="operator-name">Alex Morgan</div><div class="rl">OOH Handler · signed in via SSO</div></div></div>
+   <button class="btn link" style="padding:2px 0">Sign out</button>
+  </div>
+ </div>
+ <div class="main">
+  <div class="topbar">
+   <span class="ctx">New Call</span>
+   <span class="ver">v1.7.8</span>
+  </div>
+  
+  
+  
+  
+  <div id="view"><div class="content narrow">
+  <div class="card" style="padding:26px">
+   <h2>Who's calling?</h2>
+   <div class="say" data-testid="say-block"><span class="say-label">🗣 Say to the customer</span>Can I take your name, your role, and the best number to reach you on?</div>
+   <div class="cd-grid" style="margin:10px 0 6px">
+    <div class="formrow"><label for="hq-name">Customer's name <span class="small">(optional)</span></label>
+     <input id="hq-name" data-testid="hq-name" maxlength="80" autocomplete="off" value=""></div>
+    <div class="formrow"><label for="hq-role">Their role <span class="small">(optional)</span></label>
+     <input id="hq-role" data-testid="hq-role" maxlength="40" autocomplete="off" placeholder="e.g. duty manager" value=""></div>
+    <div class="formrow"><label for="hq-phone">Best contact number <span class="small">(optional)</span></label>
+     <input id="hq-phone" data-testid="hq-phone" type="tel" autocomplete="off" value=""></div>
+   </div>
+   <p style="margin:4px 0 14px"><button class="btn link" data-testid="hq-declined">The customer won't give these</button></p>
+   <p class="sub" style="margin-bottom:8px"><b>Which site is it?</b> Ask for the house number (4 digits) — or search by pub name. Use ↑ ↓ and Enter to pick.</p>
+   <div class="searchwrap"><input id="sq" data-testid="site-search" placeholder="e.g. 6832 or Old Grey Mare" autocomplete="off"><div id="sres"></div></div>
+   <p class="small" style="margin-top:12px">Customer ringing back about an earlier issue? <button class="btn link">Use Callback Lookup →</button></p>
+  </div>
+  <div class="card">
+   <h3>Recent calls tonight (yours)</h3>
+   <p class="small">No calls yet this shift. The whole shift's activity is under <b>Tonight</b>.</p>
+  </div></div></div>
+ </div></div>
+<div id="toasts"></div>
+<div id="modalroot"></div>
+<!-- OOHDASH-146 D16 (B37): the one visually hidden status node, written only when customer details are saved -->
+<div id="srlive" class="sr-only" role="status" data-testid="cb-status"></div>
+<!-- Cache-busting querystring MUST be bumped with the version on every deploy -->
+
+
+
+
+
+
+
+
+
+</template>
+<template id="t-mid">
+<div class="app">
+ <div class="sidebar">
+  <div class="brand">OOH Dashboard<small>Lighthouse out-of-hours support</small></div>
+  <div class="nav">
+   <button data-testid="nav-home" class="active">📞 New Call</button>
+   <button data-testid="nav-callback" class="">↩️ Callback Lookup</button>
+   <button data-testid="nav-tonight" class="">🌙 Tonight</button>
+   <a class="navlink guide-B" data-testid="nav-override-guide" href="OOHDASH-169-design-guide.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="nl-text"><span class="l1">📘 <span class="lbl-long">Override guide</span><span class="lbl-short">Guide</span></span></span><span class="ext" aria-hidden="true">↗</span></a>
+   <div class="nav-guide guide-A"><a class="navlink" data-testid="nav-override-guide" href="OOHDASH-169-design-guide.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="nl-text"><span class="l1">📘 <span class="lbl-long">Override guide</span><span class="lbl-short">Guide</span></span><small>PowerPause · opens in a new tab</small></span><span class="ext" aria-hidden="true">↗</span></a></div>
+   
+  </div>
+  <div class="foot">
+   <div class="opchip"><div class="avatar">AM</div>
+    <div><div class="nm" data-testid="operator-name">Alex Morgan</div><div class="rl">OOH Handler · signed in via SSO</div></div></div>
+   <button class="btn link" style="padding:2px 0">Sign out</button>
+  </div>
+ </div>
+ <div class="main">
+  <div class="topbar">
+   <span class="ctx">Test Boiler Panel V1 (Heating) · <span class="mono">9011</span></span>
+   <span class="ver">v1.7.8</span>
+  </div>
+  
+  
+  
+  <div class="callbanner" role="region" aria-label="Call in progress"><span class="cb-who">📞 Jordan Lee · <span class="cb-role">Duty manager</span> · 07700900123</span><button class="btn link cb-add">Change</button><span class="cb-site">Test Boiler Panel V1 (Heating) 9011</span></div>
+  <div id="view"><div class="content"><div class="wsgrid">
+  <div>
+   <div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px">
+    <div><h2 style="display:inline">Test Boiler Panel V1 (Heating)</h2> <span class="mono">9011</span><div class="sub">Catering &amp; Bars · Test Address, Test Town</div></div>
+    
+    <button class="btn link" style="margin-left:auto">End call</button>
+   </div>
+   
+   
+   <div class="flowpanel" data-testid="flow-panel">
+  <div class="flowhead"><span style="font-size:18px">🧰</span><b>Contractor on site</b><span class="small" style="margin-left:6px">guided flow</span><button class="btn link" style="margin-left:auto">Cancel issue</button></div>
+  <div class="flowbody"><div class="known" data-testid="known-so-far"><div class="known-title">What we know so far</div><ul><li class="stepdone" data-kind="customer"><span class="kicon">👤</span><span>Contractor: Sam Reid, Northern Kitchen Services, needs Fryers not coming on, wants to use the override</span></li></ul></div><div class="gtk" data-testid="gtk-block"><span class="gtk-label">ℹ For you (background, not to read out)</span>Read this to the engineer. The guide has photos of the panels and both buttons.<div style="margin-top:6px"><a class="guidelink" data-testid="override-guide-link" href="OOHDASH-169-design-guide.html" target="_blank" rel="noopener">📘 Show the override guide (opens in a new tab)</a></div></div>
+  <div class="say" data-testid="say-block"><span class="say-label">🗣 Say to the customer</span><p><b>Step 1: find the panel.</b> The PowerPause panel is usually by the kitchen distribution boards, behind the appliance, or on the ceiling. Every appliance we control has a Lighthouse label.</p>
+   <p><b>Step 2: check the device.</b> The unit will say either <b>Tongou</b> or <b>Owon</b>.</p><div class="say-ask" data-testid="ask-customer"><b>Ask the customer:</b> which does it say?</div></div>
+  <div class="answers" data-testid="customer-answers"><div class="ans-label">👤 Customer's answer</div><div class="chips"><button class="chip ans" data-testid="contractor-pp-tongou">Tongou</button>
+   <button class="chip ans" data-testid="contractor-pp-owon">Owon</button></div></div><div class="notes-group">
+  <label class="notes-label">📝 Anything the customer told you that isn't captured above, e.g. engineer due at 7am</label>
+  <textarea id="addnotes" data-testid="addnotes" class="notes-input" data-bind="flow" maxlength="1000" rows="2" placeholder="Anything the customer told you that isn't captured above, e.g. engineer due at 7am"></textarea>
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-top:3px">
+   <span class="small" style="color:var(--text-secondary)">For the ticket and the IoT helpdesk's morning review. Not sent in urgent P1 texts. Keep it factual, no personal details.</span>
+   <span id="addnotes-counter" class="notes-counter" style="color:var(--text-muted,#666)">0 / 1000</span>
+  </div>
+</div></div>
+  <div class="flowfoot"><span>You: <b>Alex Morgan</b></span><span style="margin-left:auto" data-testid="flow-foot-record">Everything on this call is saved to the IoT Support Dashboard automatically</span></div>
+ </div>
+  </div>
+  <div>
+   <div class="card tight"><h3>What Lighthouse controls at this site</h3><ul class="scopelist" data-testid="scope-list">
+    <li><span>Heating</span><span class="tag green">Controllable from here</span></li><li><span style="color:var(--text-disabled)">Hot water</span><span class="tag grey">Not controllable here</span></li><li><span style="color:var(--text-disabled)">Kitchen equipment</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">External lighting</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">Extractor fans</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">Fridges and freezers</span><span class="tag grey">Not on Lighthouse here</span></li>
+   </ul><p class="small" style="margin-top:6px" data-testid="scope-footnote">From this site's equipment list and its connection right now.</p></div>
+   <div class="card tight"><h3>Open tickets for this site</h3><p class="small" data-testid="site-tickets-empty">No open tickets raised from this dashboard.</p></div>
+  </div></div></div></div>
+ </div></div>
+<div id="toasts"></div>
+<div id="modalroot"></div>
+<!-- OOHDASH-146 D16 (B37): the one visually hidden status node, written only when customer details are saved -->
+<div id="srlive" class="sr-only" role="status" data-testid="cb-status"></div>
+<!-- Cache-busting querystring MUST be bumped with the version on every deploy -->
+
+
+
+
+
+
+
+
+
+</template>
+<script>
+(function(){var st={screen:'home',place:'A',width:'desk'},f=document.getElementById('frame'),bar=document.getElementById('protobar');
+function setH(){document.documentElement.style.setProperty('--proto-h',bar.offsetHeight+'px')}
+function render(){f.className='frame p'+st.place+' '+(st.width==='mobile'?'mobile':'desk');f.innerHTML=document.getElementById('t-'+st.screen).innerHTML;
+ document.querySelectorAll('#protobar .seg').forEach(function(s){s.querySelectorAll('button').forEach(function(b){b.setAttribute('aria-pressed',String(st[s.dataset.g]===b.dataset.v))})});}
+document.querySelectorAll('#protobar .seg button').forEach(function(b){b.addEventListener('click',function(){st[b.parentNode.dataset.g]=b.dataset.v;render()})});
+var tg=document.getElementById('pbtog');tg.addEventListener('click',function(){var c=bar.classList.toggle('collapsed');tg.textContent=c?'Show controls':'Hide controls';tg.setAttribute('aria-expanded',String(!c));setH()});
+window.addEventListener('resize',setH);setH();render();})();
+</script></body></html>
