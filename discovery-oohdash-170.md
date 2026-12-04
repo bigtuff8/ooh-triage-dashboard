@@ -181,3 +181,13 @@ If Spencer confirms the gate is not live and has no near-term plan, AND CJ confi
 | Q6 | Does P1 wording for this flow differ from OOHDASH-159? | Sam Day | P1 copy |
 | Q7 | Partial boost (some devices unconfirmed): P1 immediately or wait for retry? | Sam Day | Partial-failure UX |
 | Q8 | Which test device/site may the PoC switch when Spencer confirms the gate? | James | PoC scope |
+
+---
+
+## Addendum — Gate decisions (2026-12-04, bigtuff8)
+
+**Decision: Control path** → A — `switchRequested` SERVER_SCOPE via IoT Command Gate (current code path). Build will target this path; Spencer to confirm it is live in prod before design starts.
+
+**Decision: Proceed to design** → A — Gate on Spencer's confirmation that the IoT Command Gate is live in production for Tuya devices. Design does not start until Spencer confirms.
+
+James note: "It's live — no further checks required" (referring to the gate review process). The prod-status question for Tuya remains open to Spencer.
