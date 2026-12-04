@@ -262,6 +262,8 @@ function render() {
    <button data-testid="nav-callback" class="${state.view === 'callback' ? 'active' : ''}" onclick="go('callback')">↩️ Callback Lookup</button>
    <button data-testid="nav-tonight" class="${state.view === 'tonight' ? 'active' : ''}" onclick="go('tonight')">🌙 Tonight</button>
    ${isIot ? `<button data-testid="nav-admin" class="${state.view === 'admin' ? 'active' : ''}" onclick="go('admin')">🛡️ Admin</button>` : ''}
+   <div class="navsep"></div>
+   <a class="navlink" data-testid="nav-override-guide" href="/guides/powerpause-contractor-info.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="navlink-main">📘 Override guide</span><span class="navlink-sub">PowerPause · opens in a new tab</span><span class="navlink-arr">↗</span></a>
   </div>
   <div class="foot">
    <div class="opchip"><div class="avatar">${esc(op.name.split(' ').map(w => w[0]).join('').slice(0, 2))}</div>

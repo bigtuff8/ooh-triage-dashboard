@@ -27,6 +27,12 @@ input,select,textarea{font:inherit}
 .nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;margin-bottom:2px}
 .nav button:hover{background:var(--sidebar-active);color:#fff}
 .nav button.active{background:var(--sidebar-active);color:#fff;font-weight:600}
+.nav .navsep{border-top:1px solid #33415555;margin:8px 0;padding:0}
+.nav .navlink{display:flex;align-items:center;gap:10px;width:100%;text-align:left;text-decoration:none;background:none;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;margin-bottom:2px;box-sizing:border-box}
+.nav .navlink:hover{background:var(--sidebar-active);color:#fff}
+.nav .navlink-main{flex:1}
+.nav .navlink-sub{display:block;font-size:11.5px;color:var(--sidebar-text);margin-top:1px}
+.nav .navlink-arr{margin-left:auto;font-size:12px;opacity:.7}
 .sidebar .foot{padding:14px 16px;border-top:1px solid #33415555;font-size:12.5px}
 .opchip{display:flex;align-items:center;gap:10px;margin-bottom:10px}
 .opchip .avatar{width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
@@ -176,6 +182,10 @@ table.tbl tr.rowoff td{background:var(--danger-light)}
   .main{margin-left:0;padding-bottom:64px}
   .wsgrid{grid-template-columns:minmax(0,1fr)}
   .modal{width:100%;max-height:100vh;border-radius:0}
+  .nav .navsep{display:none}
+  .nav .navlink-sub{display:none}
+  .nav .navlink-main::after{content:'📘 Guide'}
+  .nav .navlink-main{font-size:0}
 }
 
 /* OOHDASH-144: new agent-screen standard (§8.1) */
