@@ -71,3 +71,7 @@ OOH users asked at the regular meeting on 4 Dec 2026 for the PowerPause override
 ## Out of scope
 
 The guide's content, and OOHDASH-163 (per-device override scripts in the Contractor on site flow).
+
+## Decision record (build, 4 Dec 2026)
+
+James chose **Placement A: at the bottom of the menu, under a thin divider** (gate:selected, PR #221 review body).
