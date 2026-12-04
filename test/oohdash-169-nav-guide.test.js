@@ -7,6 +7,7 @@
  *           and no onclick attribute.
  *  G169-2  Same check for an IoT user.
  *  G169-3  requireAuth redirects an unauthenticated /guides/:file request to /auth/login.
+ *  G169-4  The guide HTML file public/guides/powerpause-contractor-info.html exists on disk.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -33,7 +34,7 @@ function getSidebarHtml(role) {
     return src;
 }
 
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { resolve, dirname } from 'node:path';
 
@@ -96,4 +97,13 @@ test('G169-3: requireAuth redirects unauthenticated /guides/:file request to /au
 
     assert.equal(redirectTarget, '/auth/login', 'unauthenticated /guides request must redirect to /auth/login');
     assert.equal(statusCode, null, 'redirect must not set a status code independently');
+});
+
+/* ── G169-4: guide HTML file exists on disk ──────────────────────────── */
+
+test('G169-4: guide HTML file public/guides/powerpause-contractor-info.html exists on disk', () => {
+    const guidePath = resolve(dirname(fileURLToPath(import.meta.url)), '../public/guides/powerpause-contractor-info.html');
+    let stat;
+    try { stat = statSync(guidePath); } catch { /* handled below */ }
+    assert.ok(stat?.isFile(), 'public/guides/powerpause-contractor-info.html must exist as a file — a missing file delivers a dead link');
 });

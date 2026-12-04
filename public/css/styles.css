@@ -184,8 +184,9 @@ table.tbl tr.rowoff td{background:var(--danger-light)}
   .modal{width:100%;max-height:100vh;border-radius:0}
   .nav .navsep{display:none}
   .nav .navlink-sub{display:none}
-  .nav .navlink-main::after{content:'📘 Guide'}
+  .nav .navlink-arr{display:none}
   .nav .navlink-main{font-size:0}
+  .nav .navlink-main::after{content:'📘 Guide';font-size:14px}
 }
 
 /* OOHDASH-144: new agent-screen standard (§8.1) */
