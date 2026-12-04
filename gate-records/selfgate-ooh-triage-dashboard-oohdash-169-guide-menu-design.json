@@ -1,0 +1,21 @@
+{
+  "run": "selfgate-ooh-triage-dashboard-oohdash-169-guide-menu",
+  "phase": "design",
+  "pr": 221,
+  "approvedBy": [
+    "bigtuff8"
+  ],
+  "reviewComments": [
+    "bigtuff8: - Where should the Override guide entry sit in the left-hand menu?: A: At the bottom of the menu, under a thin dividing line (recommended)\n\n(submitted via the interactive gate review)\n\n<!-- gate:selected [{\"question\":\"Where should the Override guide entry sit in the left-hand menu?\",\"answer\":\"A: At the bottom of the menu, under a thin dividing line (recommended)\"}] -->"
+  ],
+  "mergeCommit": "9d6e3227930fdbe4d5d007ac1f18e27b5503f9b1",
+  "phaseBranch": "design/oohdash-169-guide-menu",
+  "releaseBranch": "main",
+  "stamp": 1796423178960,
+  "selectedOptions": [
+    {
+      "question": "Where should the Override guide entry sit in the left-hand menu?",
+      "answer": "A: At the bottom of the menu, under a thin dividing line (recommended)"
+    }
+  ]
+}
