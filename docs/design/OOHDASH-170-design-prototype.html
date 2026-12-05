@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en-GB"><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OOHDASH-170 design prototype: turn all kitchen equipment on or off</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8C%99%3C/text%3E%3C/svg%3E">
+<style>
+/* OOH Dashboard — design-spec §1 (Airedale IoT family palette, Ant Design patterns) */
+:root{
+  --primary:#594AE2;--primary-dark:#4338CA;--primary-light:#EEF2FF;
+  --success:#10B981;--success-light:#D1FAE5;
+  --warning:#F59E0B;--warning-light:#FEF3C7;
+  --danger:#EF4444;--danger-light:#FEE2E2;
+  --info:#3B82F6;--info-light:#DBEAFE;
+  --surface:#FFFFFF;--surface-variant:#F8FAFC;--background:#F1F5F9;
+  --sidebar-bg:#1E293B;--sidebar-text:#94A3B8;--sidebar-active:#334155;
+  --text-primary:#1E293B;--text-secondary:#64748B;--text-disabled:#94A3B8;
+  --border:#E2E8F0;
+  --urgency-critical:#DC2626;--urgency-critical-bg:#FEF2F2;
+  --radius-sm:6px;--radius-md:8px;--radius-lg:12px;
+  --shadow-sm:0 1px 2px rgba(0,0,0,.05);--shadow-md:0 4px 6px -1px rgba(0,0,0,.1);--shadow-lg:0 10px 15px -3px rgba(0,0,0,.1);
+  --mono:ui-monospace,Consolas,'Cascadia Mono',monospace;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;font-size:14px;line-height:22px;color:var(--text-primary);background:var(--background)}
+button{font:inherit;cursor:pointer}
+input,select,textarea{font:inherit}
+.mono{font-family:var(--mono);font-size:12.5px;font-weight:500}
+#app{display:flex;min-height:100vh}
+.sidebar{width:240px;background:var(--sidebar-bg);color:var(--sidebar-text);display:flex;flex-direction:column;position:fixed;top:0;bottom:0;left:0;z-index:20}
+.sidebar .brand{padding:20px 20px 16px;color:#fff;font-weight:700;font-size:16px;letter-spacing:.2px;border-bottom:1px solid #33415555}
+.sidebar .brand small{display:block;font-weight:400;font-size:11.5px;color:var(--sidebar-text);margin-top:2px}
+.nav{padding:12px 8px;flex:1}
+.nav button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;margin-bottom:2px}
+.nav button:hover{background:var(--sidebar-active);color:#fff}
+.nav button.active{background:var(--sidebar-active);color:#fff;font-weight:600}
+.nav .navsep{border-top:1px solid #33415555;margin:8px 0;padding:0}
+.nav .navlink{display:flex;align-items:center;gap:10px;width:100%;text-align:left;text-decoration:none;background:none;color:var(--sidebar-text);padding:10px 12px;border-radius:var(--radius-md);font-size:14px;margin-bottom:2px;box-sizing:border-box}
+.nav .navlink:hover{background:var(--sidebar-active);color:#fff}
+.nav .navlink-main{flex:1}
+.nav .navlink-sub{display:block;font-size:11.5px;color:var(--sidebar-text);margin-top:1px}
+.nav .navlink-arr{margin-left:auto;font-size:12px;opacity:.7}
+.sidebar .foot{padding:14px 16px;border-top:1px solid #33415555;font-size:12.5px}
+.opchip{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.opchip .avatar{width:32px;height:32px;border-radius:50%;background:var(--primary);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px}
+.opchip .nm{color:#fff;font-weight:600;line-height:16px}
+.opchip .rl{font-size:11.5px;line-height:14px}
+.main{margin-left:240px;flex:1;display:flex;flex-direction:column;min-width:0}
+.topbar{height:52px;background:var(--surface);border-bottom:1px solid var(--border);display:flex;align-items:center;gap:16px;padding:0 24px;position:sticky;top:0;z-index:10}
+.topbar .ctx{font-weight:600}
+.topbar .ver{margin-left:auto;color:var(--text-disabled);font-size:12px}
+.banner{padding:8px 24px;font-size:13.5px;font-weight:500;display:flex;align-items:center;gap:10px}
+.banner.kill{background:var(--danger-light);color:#991B1B;border-bottom:1px solid #FECACA}
+/* R8/S10: control-is-live signal — an ENABLED state (green), deliberately distinct from the red .kill block. */
+.banner.live{background:var(--success-light);color:#065F46;border-bottom:1px solid #A7F3D0}
+.banner.notice{background:var(--info-light);color:#1E40AF;border-bottom:1px solid #BFDBFE}
+.content{padding:18px 24px;max-width:1240px;width:100%;margin:0 auto}
+.content.narrow{max-width:760px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-sm);padding:18px;margin-bottom:12px}
+.card.tight{padding:12px 14px;margin-bottom:10px}
+.card h2{font-size:18px;line-height:26px;font-weight:600;margin-bottom:4px}
+.card h3{font-size:14.5px;line-height:20px;font-weight:600;margin-bottom:6px}
+.sub{color:var(--text-secondary);font-size:13px}
+.small{font-size:12.5px;line-height:17px;color:var(--text-secondary)}
+.btn{border:1px solid var(--border);background:var(--surface);color:var(--text-primary);border-radius:var(--radius-md);padding:8px 16px;font-weight:500;font-size:14px}
+.btn:hover{border-color:var(--primary);color:var(--primary)}
+.btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+.btn.primary:hover{background:var(--primary-dark);color:#fff}
+.btn.big{padding:12px 22px;font-size:15px}
+.btn.link{border:none;background:none;color:var(--primary);padding:4px 6px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;border-radius:var(--radius-sm);padding:1px 7px;line-height:17px;white-space:nowrap}
+.tag.green{background:var(--success-light);color:#065F46}
+.tag.amber{background:var(--warning-light);color:#92400E}
+.tag.red{background:var(--danger-light);color:#991B1B}
+.tag.blue{background:var(--info-light);color:#1E40AF}
+.tag.grey{background:#F1F5F9;color:var(--text-secondary)}
+.tag.violet{background:var(--primary-light);color:var(--primary-dark)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.alert{border-radius:var(--radius-md);padding:11px 14px;font-size:13.5px;margin:10px 0;line-height:20px}
+.alert.warn{background:var(--warning-light);color:#92400E}
+.alert.err{background:var(--danger-light);color:#991B1B}
+.alert.info{background:var(--info-light);color:#1E40AF}
+.alert.ok{background:var(--success-light);color:#065F46}
+table.tbl{width:100%;border-collapse:collapse;font-size:13px}
+table.tbl th{text-align:left;color:var(--text-secondary);font-size:11px;text-transform:uppercase;letter-spacing:.4px;font-weight:600;padding:5px 8px;border-bottom:1px solid var(--border)}
+table.tbl td{padding:6px 8px;border-bottom:1px solid var(--surface-variant);vertical-align:middle}
+table.tbl tr:last-child td{border-bottom:none}
+table.tbl tr.rowoff td{background:var(--danger-light)}
+.searchwrap{position:relative}
+.searchwrap input{width:100%;height:46px;border:1.5px solid var(--border);border-radius:var(--radius-md);padding:0 16px;font-size:15px;outline:none}
+.searchwrap input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+.sresults{position:absolute;top:50px;left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);box-shadow:var(--shadow-lg);z-index:15;overflow:hidden}
+.sresults .ri{display:flex;align-items:center;gap:12px;padding:10px 14px;cursor:pointer;border-bottom:1px solid var(--surface-variant)}
+.sresults .ri:hover,.sresults .ri.sel{background:var(--primary-light)}
+.sresults .empty{padding:14px;color:var(--text-secondary);font-size:13.5px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.tile{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 12px;cursor:pointer;transition:all .15s ease-out}
+.tile:hover{border-color:var(--primary);box-shadow:var(--shadow-md)}
+.tile .tt{font-weight:600;font-size:13.5px;line-height:18px}
+.tile .td{font-size:11.5px;color:var(--text-secondary);line-height:15px;margin-top:2px}
+.issueinput{width:100%;height:44px;border:1.5px solid var(--border);border-radius:var(--radius-md);padding:0 14px;font-size:14.5px;outline:none;margin-bottom:10px}
+.issueinput:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+.sugg{margin:-2px 0 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;color:var(--text-secondary)}
+.wsgrid{display:grid;grid-template-columns:minmax(0,7fr) minmax(0,5fr);gap:12px;align-items:start}
+@media(max-width:1100px){.wsgrid{grid-template-columns:minmax(0,1fr)}.tiles{grid-template-columns:repeat(2,1fr)}}
+.flowpanel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-lg);box-shadow:var(--shadow-md);overflow:hidden}
+.flowhead{padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;background:var(--surface-variant)}
+.flowbody{padding:18px}
+.flowfoot{padding:8px 18px;border-top:1px solid var(--border);display:flex;align-items:center;gap:12px;font-size:12px;color:var(--text-secondary)}
+.stepdone{display:flex;gap:8px;align-items:center;color:var(--text-secondary);font-size:13px;padding:5px 0;border-bottom:1px dashed var(--surface-variant)}
+.stepdone .tick{color:var(--success);font-weight:700}
+.stepq{font-size:15px;font-weight:600;margin:14px 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1.5px solid var(--border);background:var(--surface);border-radius:var(--radius-md);padding:9px 16px;font-size:14px;font-weight:500;cursor:pointer;min-height:40px}
+.chip:hover{border-color:var(--primary);color:var(--primary)}
+.chip.sel{border-color:var(--primary);background:var(--primary-light);color:var(--primary-dark);font-weight:600}
+.chip.p1{border-color:var(--danger);color:#991B1B;background:var(--surface);font-weight:600}
+.chip.p1:hover{background:var(--danger-light);border-color:var(--danger);color:#991B1B}
+.chip:disabled,.chip:disabled:hover{opacity:.5;cursor:not-allowed;border-color:var(--border);color:inherit;background:var(--surface)}
+.p1-explainer{font-size:13px;line-height:19px;color:var(--text-secondary);border-left:3px solid var(--danger);padding:6px 12px;margin:12px 0 4px}
+.p1-explainer p{margin:0 0 4px}
+.p1-blocked-note{color:#991B1B;margin:4px 0 8px}
+.zoneread{border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 14px;margin:8px 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.zoneread .t{font-size:20px;font-weight:700}
+.reco{border:1.5px solid var(--border);border-radius:var(--radius-lg);padding:16px;margin:12px 0;background:var(--surface-variant)}
+.reco b.hd{display:block;font-size:15px;margin-bottom:6px}
+.outcome{border-radius:var(--radius-lg);padding:16px;margin-top:14px}
+.outcome.applied{background:var(--success-light)}
+.outcome.captured{background:var(--info-light)}
+.outcome.p1{background:var(--urgency-critical-bg);border:1px solid #FECACA}
+.outcome.scope{background:#F1F5F9}
+.outcome.noaction{background:#F1F5F9;border:1px dashed var(--border)}
+.outcome h3{margin-bottom:6px;font-size:15px}
+.outbtns{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.callsofar{background:var(--surface-variant);border-radius:var(--radius-md);padding:8px 12px;margin-bottom:10px;font-size:13px}
+.overlay{position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:40;display:flex;align-items:center;justify-content:center;padding:20px}
+.modal{background:var(--surface);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg);width:520px;max-width:100%;max-height:92vh;overflow:auto}
+.modal .mh{padding:16px 20px;border-bottom:1px solid var(--border);font-weight:600;font-size:16px;display:flex;justify-content:space-between;align-items:center}
+.modal .mb{padding:20px}
+.modal .mf{padding:14px 20px;border-top:1px solid var(--border);display:flex;justify-content:flex-end;gap:10px}
+.target{background:var(--surface-variant);border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 14px;margin-bottom:16px;font-size:13.5px}
+/* B0/R0 · C9 — site identity is the most prominent element of the confirm target */
+.target-identity .target-name,.target .target-name{font-size:22px;font-weight:700;line-height:1.2;display:block}
+.target-tech{font-size:12.5px;color:var(--text-disabled);margin-top:4px}
+.target-identity.unverified .target-name{font-size:15px;font-weight:600}
+.muted{color:var(--text-disabled)}
+.stepper{display:flex;align-items:center;gap:14px;justify-content:center;margin:14px 0 6px}
+.stepper button{width:48px;height:48px;border-radius:var(--radius-md);border:1.5px solid var(--border);background:var(--surface);font-size:22px;font-weight:700;color:var(--primary)}
+.stepper button:hover{border-color:var(--primary)}
+.stepper button:disabled{color:var(--text-disabled)}
+.stepper .val{font-size:34px;font-weight:700;min-width:110px;text-align:center}
+.guard{text-align:center;font-size:12.5px;color:var(--text-secondary)}
+.syncsteps{display:flex;align-items:center;gap:8px;margin:16px 0}
+.ss{flex:1;text-align:center;padding:10px 6px;border-radius:var(--radius-md);background:var(--surface-variant);font-size:12.5px;font-weight:600;color:var(--text-disabled)}
+.ss.on{background:var(--primary-light);color:var(--primary-dark)}
+.ss.ok{background:var(--success-light);color:#065F46}
+.ss.bad{background:var(--danger-light);color:#991B1B}
+.ss.wait{animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.55}}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:95vw;background:var(--surface);box-shadow:var(--shadow-lg);z-index:45;display:flex;flex-direction:column}
+.drawer .dh{padding:16px 20px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;font-weight:600}
+.drawer .db{padding:20px;overflow:auto;flex:1}
+.timeline{border-left:2px solid var(--border);margin-left:6px;padding-left:16px}
+.tlitem{position:relative;padding-bottom:14px}
+.tlitem:before{content:'';position:absolute;left:-21px;top:5px;width:8px;height:8px;border-radius:50%;background:var(--primary)}
+.tlitem .tw{font-size:11.5px;color:var(--text-disabled)}
+#toasts{position:fixed;top:16px;right:16px;z-index:60;display:flex;flex-direction:column;gap:8px}
+.toast{background:var(--surface);border:1px solid var(--border);border-left:4px solid var(--success);border-radius:var(--radius-md);box-shadow:var(--shadow-lg);padding:12px 16px;font-size:13.5px;min-width:280px;animation:slidein .2s ease-out}
+@keyframes slidein{from{transform:translateX(30px);opacity:0}to{transform:none;opacity:1}}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px}
+.tabs button{border:none;background:none;padding:9px 14px;font-size:14px;font-weight:500;color:var(--text-secondary);border-bottom:2px solid transparent}
+.tabs button.on{color:var(--primary);border-bottom-color:var(--primary);font-weight:600}
+.tabs .cnt{background:var(--surface-variant);border-radius:9px;padding:0 6px;font-size:11.5px;margin-left:5px}
+.sw{position:relative;width:40px;height:22px;border-radius:11px;background:#CBD5E1;border:none;transition:background .15s}
+.sw.on{background:var(--success)}
+.sw.off{background:var(--danger)}
+.sw:after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.sw.on:after{left:20px}
+.formrow{margin-bottom:12px}
+.formrow label{display:block;font-size:12.5px;font-weight:600;margin-bottom:4px;color:var(--text-secondary)}
+.formrow input,.formrow textarea,.formrow select{width:100%;border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;outline:none}
+.formrow input:focus,.formrow textarea:focus{border-color:var(--primary)}
+.scopelist li{list-style:none;display:flex;justify-content:space-between;align-items:center;padding:4px 0;border-bottom:1px solid var(--surface-variant);font-size:13px}
+@media(max-width:900px){
+  .sidebar{width:100%;height:56px;bottom:0;top:auto;flex-direction:row;align-items:center}
+  .sidebar .brand,.sidebar .foot{display:none}
+  .nav{display:flex;padding:6px;flex:1}
+  .main{margin-left:0;padding-bottom:64px}
+  .wsgrid{grid-template-columns:minmax(0,1fr)}
+  .modal{width:100%;max-height:100vh;border-radius:0}
+  .nav .navsep{display:none}
+  .nav .navlink-sub{display:none}
+  .nav .navlink-arr{display:none}
+  .nav .navlink-main{font-size:0}
+  .nav .navlink-main::after{content:'📘 Guide';font-size:14px}
+}
+
+/* OOHDASH-144: new agent-screen standard (§8.1) */
+/* Automatic-log notification (§9.3) */
+.autolog{background:#EFF6FF;border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:10px 14px;font-size:13.5px;margin:10px 0;color:#1E40AF;line-height:20px}
+/* Check and log wrap-up panel (§9) */
+.wrapup{border:1.5px solid var(--border);border-radius:var(--radius-lg);padding:16px;margin:12px 0;background:var(--surface)}
+.wrapup h3{font-size:16px;font-weight:700;margin-bottom:12px}
+.wrapup .wu-section{margin-bottom:10px;font-size:14px;line-height:22px}
+.wrapup .wu-section strong{display:block;font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:3px}
+.wrapup .wu-actions li{list-style:none;padding:3px 0;color:var(--text-primary)}
+/* boost-hold banner row (§10.1) */
+.hold-banner{background:var(--info-light);border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:12px 16px;margin-bottom:10px}
+.hold-banner .hb-title{font-weight:600;font-size:14px;color:#1E40AF;margin-bottom:8px}
+.hold-banner .hb-row{display:flex;align-items:center;gap:10px;padding:4px 0;flex-wrap:wrap;font-size:13.5px}
+.hold-banner .hb-row .hb-state{flex:1;min-width:0}
+/* Notes box CSS classes (§11, replaces inline styles in notes.js) */
+:root{--notes-accent:#C7D2FE}
+.notes-group{background:var(--surface-variant);border:1px solid var(--border);border-left:3px solid var(--notes-accent);border-radius:var(--radius-md);padding:10px 14px;margin:10px 0}
+.notes-label{font-size:12.5px;font-weight:600;color:var(--text-secondary);margin-bottom:5px}
+.notes-input{width:100%;border:1.5px solid var(--border);border-radius:var(--radius-sm);padding:8px 10px;font:inherit;font-size:14px;line-height:22px;resize:vertical;outline:none;background:var(--surface);color:var(--text-primary)}
+.notes-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-light)}
+@media(max-width:700px){.notes-input{font-size:16px}}
+.notes-counter{font-size:11.5px;color:var(--text-secondary);text-align:right;margin-top:3px}
+
+/* OOHDASH-159 rev 4: app-wide text key */
+/* Script: green "Say to the customer" box — read out word for word, one per step */
+.say{background:#ECFDF5;border-left:5px solid #047857;border-radius:0 var(--radius-md) var(--radius-md) 0;padding:11px 14px;font-size:15.5px;font-style:normal;margin:10px 0;line-height:23px;color:var(--text-primary)}
+.say .say-label{display:block;font-size:12px;font-weight:700;color:#047857;margin-bottom:5px;letter-spacing:.2px}
+.say p{margin:0 0 6px}
+.say p:last-child{margin-bottom:0}
+.say .say-ask{margin-top:8px;padding-top:8px;border-top:1px solid #A7F3D0;font-weight:500}
+.say .say-ask b{color:#047857}
+/* Agent background: blue "For you" box — never read out, never offers a choice */
+.gtk{background:#EFF6FF;border-left:3px solid #60A5FA;border-radius:0 var(--radius-md) var(--radius-md) 0;padding:9px 13px;font-size:14px;color:#1E3A8A;margin:8px 0;line-height:20px}
+.gtk .gtk-label{display:block;font-size:12px;font-weight:700;color:#1D4ED8;margin-bottom:3px}
+.gtk.ok { background: #D1FAE5; border-left-color: #10B981; color: #065F46; }
+.gtk.ok .gtk-label { color: #059669; }
+.gtk.warn { background: #FEF3C7; border-left-color: #F59E0B; color: #92400E; }
+.gtk.warn .gtk-label { color: #D97706; }
+/* Values taken from the site */
+.dyn{background:#FEF08A;border-bottom:1.5px dashed #A16207;font-weight:700;padding:0 2px;border-radius:2px;font-style:normal}
+/* Ticket text */
+.ticketbox{background:#fff;border:1.5px dashed #94A3B8;border-radius:var(--radius-md);padding:10px 14px;margin:10px 0;font-size:14px;line-height:21px}
+.ticketbox .tb-label{display:block;font-size:12px;font-weight:700;color:var(--text-secondary);margin-bottom:5px}
+.ticketbox .tb-subject{font-weight:600}
+.ticketbox .tb-detail{margin-top:4px;color:var(--text-primary)}
+/* Warning: directly above every button that logs a ticket or switches equipment */
+.warnbox{background:#FEF2F2;border:1.5px solid #B91C1C;border-radius:var(--radius-md);padding:9px 13px;margin:12px 0 8px;font-size:14px;line-height:20px;color:#7F1D1D}
+.warnbox b{color:#B91C1C}
+.p1warn{border:1.5px solid #B91C1C;border-radius:var(--radius-md);margin:12px 0 8px;overflow:hidden;background:#FEF2F2}
+.p1warn .p1warn-head{background:#B91C1C;color:#fff;font-weight:700;padding:7px 13px;font-size:14.5px}
+.p1warn .p1warn-body{padding:8px 13px;color:#7F1D1D;font-size:14px}
+.btn.danger{background:#B91C1C;border-color:#B91C1C;color:#fff;font-weight:600}
+.btn.danger:hover{background:#991B1B;border-color:#991B1B;color:#fff}
+/* After-action card: one neutral card for every outcome */
+.outcome.after{background:#fff;border:1px solid #CBD5E1;padding:0;overflow:hidden}
+.outcome.after .after-head{background:#1E293B;color:#fff;font-weight:600;font-size:15px;padding:9px 14px;display:flex;align-items:center;gap:10px}
+.outcome.after .after-head .tktbadge{margin-left:auto;background:#fff;color:#1E293B;border-radius:var(--radius-sm);padding:1px 8px;font-size:13px;font-weight:700;white-space:nowrap}
+.outcome.after .after-body{padding:10px 14px 12px}
+.outcome.after .after-line{margin:0 0 4px}
+/* What we know so far */
+.known{background:#fff;border:1px solid var(--border);border-radius:var(--radius-md);padding:8px 12px;margin-bottom:12px}
+.known .known-title{font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:2px}
+.known ul{margin:0;padding:0}
+.known li{list-style:none}
+.known .stepdone{font-size:13px;color:var(--text-primary);padding:3px 0}
+.known .kicon{width:20px;flex-shrink:0;text-align:center}
+/* Site status: amber strip */
+.statusstrip{background:#FFFBEB;border:1px solid #FCD34D;border-left:5px solid #D97706;border-radius:var(--radius-md);padding:9px 13px;margin:0 0 10px;font-size:13.5px;line-height:20px;color:#78350F}
+.alert.amber{background:#FFFBEB;border:1px solid #FCD34D;border-left:5px solid #D97706;color:#78350F}
+.stepq.agentq{font-size:15px}
+/* ---- OOHDASH-159 rev 5 ---- */
+/* c: customer answers have their own look (teal, rounded "speech" pills) and a label above every set */
+.answers{margin:8px 0 6px}
+.answers .ans-label{font-size:12px;font-weight:700;color:#0E7490;margin-bottom:5px;letter-spacing:.2px}
+.chip.ans{border:1.5px solid #0E7490;background:#ECFEFF;color:#164E63;border-radius:999px;padding:8px 16px}
+.chip.ans:hover{background:#CFFAFE;border-color:#0E7490;color:#164E63}
+.chip.ans.sel{background:#0E7490;border-color:#0E7490;color:#fff}
+.chip.ans .dyn{background:transparent;border-bottom-color:#0E7490}
+/* b: dynamic names signpost */
+.fromlist{font-size:13px;line-height:19px;color:#1E3A8A;background:#EFF6FF;border:1px dashed #60A5FA;border-radius:var(--radius-md);padding:6px 10px;margin:4px 0 2px}
+/* K1 guide link + A1 ticket links */
+.guidelink{font-weight:600;color:#1D4ED8;text-decoration:underline}
+.tktlink{font-weight:700;color:inherit;text-decoration:underline}
+.outcome.after .after-head .tktbadge .tktlink{color:#1E293B}
+.outcome.after .after-kicker{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;opacity:.75;margin-right:4px}
+.siteticket{display:block}
+.siteticket .tktrow{display:flex;gap:6px;align-items:center;color:inherit;text-decoration:none}
+.siteticket .tktrow:hover{color:var(--primary)}
+/* E1: one end-of-call block, with the publish note */
+.endblock{border-top:1px solid var(--border);margin-top:14px;padding-top:10px}
+.endblock .endnote{font-size:13px;line-height:19px;color:var(--text-secondary);margin:0 0 8px}
+.schedcollect .formrow{margin-top:8px}
+.schedcollect input,.schedcollect textarea{width:100%;border:1.5px solid var(--border);border-radius:6px;padding:7px 10px;font:inherit}
+
+/* ---- OOHDASH-146 D16 (B36): the permanent caller banner. Neutral card tokens; never takes colour from P1 or error states. ---- */
+.callbanner{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;background:var(--surface-variant);border:1px solid var(--border);border-radius:var(--radius-md);padding:7px 12px;margin:0 0 10px;font-size:13px;line-height:22px;position:sticky;top:52px;z-index:5;color:var(--text-primary)}
+.callbanner .cb-who{min-width:0}
+.callbanner .cb-site{margin-left:auto;min-width:0;color:var(--text-primary)}
+.callbanner .cb-quiet{color:var(--text-secondary)}
+.callbanner .cb-add{font-size:12.5px;padding:2px 4px;margin:0}
+.cd-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 12px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+@media(max-width:640px){.callbanner{flex-wrap:nowrap;gap:2px 8px;padding:4px 10px;font-size:12.5px;overflow:hidden}.callbanner .cb-who{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.callbanner .cb-site,.callbanner .cb-role{display:none}.callbanner .cb-add{flex:0 0 auto}}
+@media print{.callbanner{position:static;border:1px solid #999}}
+/* ---- OOHDASH-146 R1 (B17): the kitchen one-off banner on the site screen ---- */
+.oneoff-banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--info-light);border:1px solid #BFDBFE;border-radius:var(--radius-md);padding:10px 14px;margin-bottom:10px;color:#1E40AF;font-weight:500}
+.oneoff-banner .btn{margin-left:auto}
+
+
+:root{--proto-h:46px}
+body{padding-top:var(--proto-h)}
+.sidebar{top:var(--proto-h)}
+.topbar{top:var(--proto-h)}
+#p170-bar{position:fixed;top:0;left:0;right:0;height:var(--proto-h);z-index:100;background:#312E81;color:#fff;display:flex;align-items:center;gap:12px;padding:0 16px;font-size:13px}
+#p170-bar select{font-size:13px;padding:4px 6px;border-radius:6px;max-width:440px}
+#p170-bar button{font-size:12.5px;padding:4px 10px;border-radius:6px;border:1px solid #A5B4FC;background:#4338CA;color:#fff}
+body.p170-collapsed{--proto-h:8px}
+body.p170-collapsed #p170-bar > *:not(#p170-collapse){display:none}
+body.p170-collapsed #p170-collapse{display:block;position:absolute;right:8px;top:0;height:8px;padding:0 10px;font-size:0}
+.p170-new{display:inline-block;background:#594AE2;color:#fff;font-size:10px;font-weight:700;border-radius:4px;padding:0 5px;margin-left:4px;vertical-align:middle;line-height:16px}
+.p170-newtile{border-color:#A5B4FC;background:#F5F3FF}
+.p170-list{border:1px solid var(--border);border-radius:var(--radius-md);padding:10px 12px;margin:10px 0;background:#fff}
+.p170-list-h{font-size:12px;font-weight:700;color:var(--text-secondary);text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px}
+.p170-row{display:grid;grid-template-columns:150px 120px 1fr;gap:8px;align-items:center;padding:4px 0;border-top:1px solid #F1F5F9;font-size:13.5px}
+.p170-row:first-of-type{border-top:none}
+.p170-why{color:var(--text-secondary);font-size:13px}
+.p170-res{padding:3px 0;font-size:14px}
+.p170-ic{display:inline-block;width:24px}
+</style>
+</head>
+<body>
+<div id="p170-bar"><b>OOHDASH-170 design prototype</b><span>Scenario:</span><select id="p170-scen"></select><button onclick="P170.pickScen()">Start scenario</button><button onclick="P170.home()">Back to the site</button><span style="opacity:.8">Real OOH page, fixture capture. Fictional site and tickets. Nothing is sent.</span><button id="p170-collapse" style="margin-left:auto">Hide bar</button></div>
+<div id="app">
+ <div class="sidebar">
+  <div class="brand">OOH Dashboard<small>Lighthouse out-of-hours support</small></div>
+  <div class="nav">
+   <button data-testid="nav-home" class="active" onclick="go('home')">📞 New Call</button>
+   <button data-testid="nav-callback" class="" onclick="go('callback')">↩️ Callback Lookup</button>
+   <button data-testid="nav-tonight" class="" onclick="go('tonight')">🌙 Tonight</button>
+   
+   <div class="navsep"></div>
+   <a class="navlink" data-testid="nav-override-guide" href="/guides/powerpause-contractor-info.html" target="_blank" rel="noopener" title="Open the PowerPause override guide in a new tab"><span class="navlink-main">📘 Override guide</span><span class="navlink-sub">PowerPause · opens in a new tab</span><span class="navlink-arr">↗</span></a>
+  </div>
+  <div class="foot">
+   <div class="opchip"><div class="avatar">AM</div>
+    <div><div class="nm" data-testid="operator-name">Alex Morgan</div><div class="rl">OOH Handler · signed in via SSO</div></div></div>
+   <button class="btn link" style="padding:2px 0" onclick="signOut()">Sign out</button>
+  </div>
+ </div>
+ <div class="main">
+  <div class="topbar">
+   <span class="ctx">The Coach &amp; Horses · <span class="mono">6402</span></span>
+   <span class="ver">v1.8.0 · design prototype</span>
+  </div>
+  
+  
+  
+  <div class="callbanner" role="region" aria-label="Call in progress"><span class="cb-who"><span class="cb-quiet">No contact details taken</span></span><button class="btn link cb-add" onclick="showCdAdd()">Add details</button><span class="cb-site">The Coach &amp; Horses 6402</span></div>
+  <div id="view"><div class="content"><div class="wsgrid">
+  <div>
+   <div class="card" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px 18px">
+    <div><h2 style="display:inline">The Coach &amp; Horses</h2> <span class="mono">6402</span><div class="sub">Greene King · Farmhouse Inns · Station Road, Ashby</div></div>
+    
+    <button class="btn link" style="margin-left:auto" onclick="endCall()">End call</button>
+   </div>
+   
+   
+   
+   
+   
+   
+   <div id="p170-slot"></div><div class="card" id="p170-tilescard">
+   
+   <h3>What is the customer reporting?</h3>
+   <input class="issueinput" id="iq" data-testid="smart-entry" placeholder="Type it in the customer's words — e.g. &quot;pub is freezing&quot;, &quot;no power in the kitchen&quot;..." autocomplete="off" oninput="issueSearch(this.value)" style="">
+   <div class="sugg" id="isugg"></div>
+   <div class="tiles" data-testid="category-tiles"><div class="tile" data-testid="tile-heating" onclick="return false"><div class="tt">🌡️ Heating</div><div class="td">Too cold, too hot, turn it off, not working</div></div><div class="tile" data-testid="tile-hotwater" onclick="return false"><div class="tt">🚿 Hot water</div><div class="td">None, not enough, too hot</div></div><div class="tile" data-testid="tile-kitchen" onclick="P170.start('kitchen')"><div class="tt">🍳 Kitchen equipment</div><div class="td">Fryers, grills, glasswashers off / turning off</div></div><div class="tile p170-newtile" data-testid="tile-kitchen-all-off" onclick="P170.start('allOff')"><div class="tt">🔌 My kitchen equipment is all off <span class="p170-new">NEW</span></div><div class="td">Everything is off; the customer wants it back on</div></div><div class="tile" data-testid="tile-lighting" onclick="return false"><div class="tt">💡 External lighting</div><div class="td">Outside / car park lights</div></div><div class="tile" data-testid="tile-fan" onclick="return false"><div class="tt">🌀 Extractor fans</div><div class="td">Fans on/off or wrong times</div></div><div class="tile" data-testid="tile-fridge" onclick="return false"><div class="tt">🧊 Fridges &amp; freezers</div><div class="td">Temperature alarms, not cooling</div></div><div class="tile" data-testid="tile-contractor" onclick="return false"><div class="tt">🧰 Contractor on site</div><div class="td">Engineer needs Lighthouse info now</div></div><div class="tile" data-testid="tile-other" onclick="return false"><div class="tt">✍️ Something else / not sure</div><div class="td">Describe it in the customer's words</div></div></div></div>
+  </div>
+  <div>
+   <div class="card tight"><h3>What Lighthouse controls at this site</h3><ul class="scopelist" data-testid="scope-list">
+    <li><span style="color:var(--text-disabled)">Heating</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">Hot water</span><span class="tag grey">Not controllable here</span></li><li><span>Kitchen equipment</span><span class="tag green">Controllable from here</span></li><li><span style="color:var(--text-disabled)">External lighting</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">Extractor fans</span><span class="tag grey">Not on Lighthouse here</span></li><li><span style="color:var(--text-disabled)">Fridges and freezers</span><span class="tag grey">Not on Lighthouse here</span></li>
+   </ul><p class="small" style="margin-top:6px" data-testid="scope-footnote">From this site's equipment list and its connection right now.</p></div>
+   <div class="card tight"><h3>Open tickets for this site</h3><p class="small" data-testid="site-tickets-empty">No open tickets raised from this dashboard.</p></div>
+  </div></div></div></div>
+ </div></div>
+<div id="toasts"></div>
+<div id="modalroot"></div>
+<!-- OOHDASH-146 D16 (B37): the one visually hidden status node, written only when customer details are saved -->
+<div id="srlive" class="sr-only" role="status" data-testid="cb-status"></div>
+<!-- Cache-busting querystring MUST be bumped with the version on every deploy -->
+<script>
+/* OOHDASH-170 design prototype — bulk kitchen on/off. Mounted into the REAL captured OOH page
+   (fixture mode capture, styles.css inlined). Fictional site and ticket numbers. No network calls. */
+(function () {
+  'use strict';
+  var NOW = '16:20';
+  var TKT = '48213';
+  var SITE = 'The Coach &amp; Horses';
+
+  // ---- scenarios ------------------------------------------------------------------------------
+  // st: on | off | offline ; why: plain reason ; cap: the device's next timetable "on" time if today
+  // res: what the dispatch returns (ok | wait | fail) ; offEnd: next due on for the OFF path
+  var BASE = [
+    { n: 'Fryer', st: 'off', why: 'it should have come on at 16:00', nextOn: null, res: 'ok', offNext: '11:00 tomorrow' },
+    { n: 'Grill', st: 'off', why: 'it should have come on at 16:00', nextOn: null, res: 'ok', offNext: '11:00 tomorrow' },
+    { n: 'Dishwasher', st: 'off', why: 'it has no timetable, so it\'s meant to stay on', nextOn: null, res: 'ok', offNext: '07:00 tomorrow' },
+    { n: 'Bain-marie', st: 'off', why: 'its timetable has it off until 17:00', nextOn: '17:00', res: 'ok', offNext: '17:00' },
+    { n: 'Glass washer', st: 'off', why: 'it should have come on at 16:00', nextOn: null, res: 'ok', offNext: '11:00 tomorrow' }
+  ];
+  function clone(a) { return a.map(function (d) { return Object.assign({}, d); }); }
+  var SCEN = {
+    s1: { label: '1 · All off → turn all on (all confirmed)', tile: 'allOff', devs: function () { return clone(BASE); } },
+    s2: { label: '2 · All off → turn on, 2 don\'t confirm (in service → P1)', tile: 'allOff', devs: function () {
+      var d = clone(BASE); d[2].res = 'wait'; d[4].res = 'fail'; return d; } },
+    s3: { label: '3 · Lighthouse says all on, customer says all off', tile: 'allOff', devs: function () {
+      return clone(BASE).map(function (x) { x.st = 'on'; x.why = x.n === 'Dishwasher' ? 'it has no timetable, so it stays on' : 'its timetable has it on until 22:00'; return x; }); } },
+    s4: { label: '4 · Some not connecting (mixed)', tile: 'allOff', devs: function () {
+      var d = clone(BASE); d[2].st = 'offline'; d[4].st = 'offline'; return d; } },
+    s5: { label: '5 · Turn it all off (from Kitchen equipment)', tile: 'kitchen', devs: function () {
+      return clone(BASE).map(function (x) { x.st = 'on'; x.why = x.n === 'Dishwasher' ? 'no timetable, stays on' : 'timetable has it on until 22:00'; return x; }); } }
+  };
+
+  var S = null; // live state
+
+  // ---- helpers (same markup as public/js/flows.js) -------------------------------------------
+  function dyn(v) { return '<span class="dyn">' + v + '</span>'; }
+  function sayBox(html, ask) {
+    return '<div class="say"><span class="say-label">🗣 Say to the customer</span>' + (html || '') +
+      (ask ? '<div class="say-ask"><b>Ask the customer:</b> ' + ask + '</div>' : '') + '</div>';
+  }
+  function infoBox(html) { return html ? '<div class="gtk"><span class="gtk-label">ℹ For you (background, not to read out)</span>' + html + '</div>' : ''; }
+  function answers(btns) { return '<div class="answers"><div class="ans-label">👤 Customer\'s answer</div><div class="chips">' + btns + '</div></div>'; }
+  function chip(label, act, cls) { return '<button class="chip ans' + (cls ? ' ' + cls : '') + '" onclick="P170.go(\'' + act + '\')">' + label + '</button>'; }
+  function warnBox(t) { return '<div class="warnbox"><b>Before you press:</b> ' + t + '</div>'; }
+  function p1WarnBox() { return '<div class="p1warn"><div class="p1warn-head">🚨 This raises a P1</div><div class="p1warn-body">It sends a text message to the on-call agent straight away.</div></div>'; }
+  function tkt(id) { return '<a href="#" onclick="return false">#' + id + '</a>'; }
+  function afterCard(head, ticketId, lineHtml, scriptHtml, extra) {
+    var badge = ticketId ? '<span class="tktbadge">Ticket ' + tkt(ticketId) + '</span>' : '';
+    return (scriptHtml ? sayBox(scriptHtml) : '') +
+      '<div class="outcome after"><div class="after-head"><span class="after-kicker">What happened</span>✔ ' + head + badge + '</div><div class="after-body">' + (lineHtml || '') + (extra || '') + '</div></div>';
+  }
+  function list(names) {
+    if (names.length <= 1) return names.join('');
+    return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+  }
+  function lc(n) { return n.toLowerCase(); }
+  function isAre(a) { return a.length === 1 ? 'is' : 'are'; }
+  function itThem(a) { return a.length === 1 ? 'it' : 'them'; }
+  function known(t, k) { if (!S.known.some(function (x) { return x.t === t; })) S.known.push({ t: t, k: k }); }
+  function knownHtml() {
+    if (!S.known.length) return '';
+    return '<div class="known"><div class="known-title">What we know so far</div><ul>' + S.known.map(function (d) {
+      return '<li class="stepdone"><span class="kicon">' + (d.k === 'c' ? '👤' : '🔎') + '</span><span>' + d.t + '</span></li>'; }).join('') + '</ul></div>';
+  }
+  function endTime(mins) { var h = 16, m = 20 + mins; h += Math.floor(m / 60); m = m % 60; return ('0' + h).slice(-2) + ':' + ('0' + m).slice(-2); }
+  function before(a, b) { return a < b; } // HH:MM strings, same day
+
+  // ---- the state list ("what Lighthouse can see right now") -----------------------------------
+  function stateWord(d) {
+    if (d.st === 'on') return '<span class="tag green">On</span>';
+    if (d.st === 'off') return '<span class="tag amber">Off</span>';
+    return '<span class="tag grey">Not connecting</span>';
+  }
+  function stateList(title) {
+    return '<div class="p170-list"><div class="p170-list-h">' + title + '</div>' + S.devs.map(function (d) {
+      return '<div class="p170-row"><span class="p170-name">' + dyn(d.n) + '</span>' + stateWord(d) +
+        '<span class="p170-why">' + (d.st === 'offline' ? 'can\'t see or switch it from here' : d.why) + '</span></div>'; }).join('') +
+      '<div class="small" style="margin-top:6px">Checked at ' + dyn(NOW) + ' from this site\'s equipment list.</div></div>';
+  }
+
+  // ---- render ---------------------------------------------------------------------------------
+  function flowPanel(icon, title, body) {
+    return '<div class="flowpanel" data-testid="flow-panel"><div class="flowhead"><span style="font-size:18px">' + icon + '</span><b>' + title + '</b>' +
+      '<span class="small" style="margin-left:6px">guided flow</span><button class="btn link" style="margin-left:auto" onclick="P170.home()">Cancel issue</button></div>' +
+      '<div class="flowbody">' + knownHtml() + body + notesBox() + '</div>' +
+      '<div class="flowfoot"><span>You: <b>Alex Morgan</b></span><span style="margin-left:auto">Everything on this call is saved to the IoT Support Dashboard automatically</span></div></div>';
+  }
+  function notesBox() {
+    if (S.step === 'done') return '';
+    return '<div class="notesbox" style="margin-top:14px;border:1px solid var(--border);border-left:3px solid #A5B4FC;border-radius:8px;padding:10px 14px;background:var(--surface-variant)">' +
+      '<div class="small" style="font-weight:600;margin-bottom:6px">📝 Anything the customer told you that isn\'t captured above, e.g. engineer due at 7am</div>' +
+      '<textarea style="width:100%;min-height:54px;border:1px solid var(--border);border-radius:6px;padding:8px" placeholder="Anything the customer told you that isn\'t captured above"></textarea></div>';
+  }
+  function mount(html) {
+    var col = document.querySelector('.wsgrid > div');
+    var tilesCard = document.getElementById('p170-tilescard');
+    var slot = document.getElementById('p170-slot');
+    if (!html) { tilesCard.style.display = ''; slot.innerHTML = ''; return; }
+    tilesCard.style.display = 'none';
+    slot.innerHTML = html;
+  }
+  function render() {
+    if (!S) { mount(null); return; }
+    var body = S.tile === 'kitchen' ? kitchenFlow() : allOffFlow();
+    var head = S.tile === 'kitchen' ? ['🍳', 'Kitchen equipment'] : ['🔌', 'My kitchen equipment is all off'];
+    mount(flowPanel(head[0], head[1], body));
+    if (S.after) { var f = S.after; S.after = null; f(); }
+  }
+
+  // ---- "My kitchen equipment is all off" ------------------------------------------------------
+  function allOffFlow() {
+    var off = S.devs.filter(function (d) { return d.st === 'off'; });
+    var on = S.devs.filter(function (d) { return d.st === 'on'; });
+    var offline = S.devs.filter(function (d) { return d.st === 'offline'; });
+
+    // Step 1 — the risk question, before any equipment detail (OOHDASH-159 / 146 D13 wording)
+    if (S.risk === undefined) {
+      return infoBox('<p>Trade means the site cannot serve customers or cannot open. Health and safety means anything that could hurt someone.</p><p>We ask this first so the dashboard knows how urgent it is if anything can\'t be switched back on from here.</p>') +
+        sayBox('', 'Is there an immediate risk to trade or to anyone\'s health and safety?') +
+        answers(chip('Yes', 'risk:1') + chip('No', 'risk:0'));
+    }
+
+    // Step 2 — what we found (the outcome of the check), then the next step
+    if (!S._checked) {
+      if (off.length) known(list(off.map(function (d) { return dyn(d.n); })) + ' ' + isAre(off) + ' switched off', 'k');
+      if (on.length) known(list(on.map(function (d) { return dyn(d.n); })) + ' ' + (on.length === 1 ? 'is on and has' : 'are on and have') + ' power', 'k');
+      if (offline.length) known(list(offline.map(function (d) { return dyn(d.n); })) + ' ' + (offline.length === 1 ? 'isn\'t' : 'aren\'t') + ' connecting to us', 'k');
+      S._checked = 1;
+    }
+
+    // 2a. Lighthouse says everything is on → the two diagnostic questions
+    if (!off.length && !offline.length) return conflictPath();
+
+    // 2b. Nothing we can switch (everything that's off is not connecting) → panel button path
+    if (!off.length) return panelPath(offline, 'none-reachable');
+
+    // 2c. Some or all off and reachable → offer to turn them on
+    if (S.step === undefined) {
+      var lead = 'I can see your ' + list(off.map(function (d) { return dyn(lc(d.n)); })) + ' ' + isAre(off) + ' switched off at the moment. I can turn ' + itThem(off) + ' on from here.';
+      if (offline.length) lead += ' Your ' + list(offline.map(function (d) { return dyn(lc(d.n)); })) + ' ' + (offline.length === 1 ? 'isn\'t' : 'aren\'t') + ' connecting to us, so I\'ll talk you through ' + itThem(offline) + ' after.';
+      var capped = off.filter(function (d) { return d.nextOn; });
+      var gtk = '<p>Turning on lasts for the time the customer picks. Each circuit then goes back to its normal timetable. Nothing in the timetable is changed.</p>' +
+        (capped.length ? '<p>' + capped.map(function (d) { return 'The ' + dyn(lc(d.n)) + '\'s timetable turns it on at ' + dyn(d.nextOn) + ' anyway, so it stays on from then as normal.'; }).join(' ') + '</p>' : '');
+      return stateList('What Lighthouse can see at ' + SITE + ' right now') +
+        sayBox(lead, 'how long do you need ' + itThem(off) + ' on for?') + infoBox(gtk) +
+        answers(chip('30 minutes', 'dur:30') + chip('1 hour', 'dur:60') + chip('2 hours', 'dur:120') + chip('They don\'t want it on', 'noon'));
+    }
+    if (S.step === 'noon') {
+      return outcomeTicket('Kitchen equipment off — customer didn\'t want it turned on',
+        'Nothing was switched from here. The IoT team checks why it went off the <b>next working day</b>.',
+        'That\'s fine. I\'ve logged it, reference ' + dyn('#' + TKT) + ', so our IoT team can check why it went off the next working day.');
+    }
+    if (S.step === 'confirm') {
+      var end = endTime(S.dur);
+      var rows = off.map(function (d) {
+        var e = d.nextOn && before(d.nextOn, end) ? d.nextOn : end;
+        return '<li>' + dyn(d.n) + ': on until ' + dyn(e) + (e !== end ? ' (then its timetable keeps it on)' : '') + '</li>'; }).join('');
+      return '<div class="reco"><b class="hd">Turn on ' + off.length + ' kitchen circuit' + (off.length > 1 ? 's' : '') + ' for ' + durLabel(S.dur) + '</b>' +
+        '<ul style="margin:4px 0 0 18px">' + rows + '</ul>' +
+        warnBox('this turns the equipment on at the site straight away. Make sure the customer is happy for it to come on.') +
+        '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'send\')">Turn on ' + off.length + ' circuit' + (off.length > 1 ? 's' : '') + '</button><button class="btn" onclick="P170.go(\'back\')">Back</button></div></div>';
+    }
+    if (S.step === 'sending' || S.step === 'sent') return resultCard(off, offline, 'on');
+    if (S.step === 'panel') return panelPath(S.notOn, 'after-send');
+    if (S.step === 'p1') return p1Outcome();
+    if (S.step === 'done') return S.doneHtml;
+    return '';
+  }
+  function durLabel(m) { return m === 30 ? '30 minutes' : m === 60 ? '1 hour' : '2 hours'; }
+
+  // Live per-circuit result: rows fill in as each circuit answers (one command per circuit, in turn)
+  function resultCard(targets, offline, dir) {
+    var end = dir === 'on' ? endTime(S.dur) : null;
+    var rows = targets.map(function (d, i) {
+      var r = S.results[i];
+      var until = dir === 'on' ? (d.nextOn && before(d.nextOn, end) ? d.nextOn : end) : offUntil(d);
+      var txt;
+      if (!r) txt = '<span class="p170-ic">◌</span>' + dyn(d.n) + ': sending…';
+      else if (r === 'ok') txt = '<span class="p170-ic">✅</span>' + dyn(d.n) + ': ' + dir + ' until ' + dyn(until);
+      else if (r === 'wait') txt = '<span class="p170-ic">⏳</span>' + dyn(d.n) + ': sent, but it hasn\'t confirmed yet. We keep checking for 2 minutes.';
+      else txt = '<span class="p170-ic">❌</span>' + dyn(d.n) + ': we couldn\'t reach it, so it wasn\'t turned ' + dir + '.';
+      return '<div class="p170-res">' + txt + '</div>'; }).join('') +
+      offline.map(function (d) { return '<div class="p170-res"><span class="p170-ic">—</span>' + dyn(d.n) + ': not connecting to us, so nothing was sent.</div>'; }).join('');
+    var done = S.results.length === targets.length;
+    if (!done) {
+      return '<div class="reco"><b class="hd">Turning ' + dir + ' ' + targets.length + ' circuits, one at a time</b>' + rows +
+        '<div class="small" style="margin-top:8px">You can keep talking to the customer while this runs. It usually takes a few seconds per circuit.</div></div>';
+    }
+    var ok = targets.filter(function (d, i) { return S.results[i] === 'ok'; });
+    var unconf = targets.filter(function (d, i) { return S.results[i] !== 'ok'; });
+    var notOn = unconf.concat(offline);
+    S.notOn = notOn;
+    var summary = ok.length + ' of ' + (targets.length + offline.length) + ' confirmed ' + dir + '.' +
+      (unconf.length ? ' ' + unconf.length + ' not confirmed.' : '') + (offline.length ? ' ' + offline.length + ' not connecting, so nothing was sent.' : '') +
+      (notOn.length ? ' The IoT team has been told on the ticket.' : '');
+    var head = ok.length === 0 ? 'We couldn\'t turn the kitchen equipment ' + dir : 'Kitchen equipment turned ' + dir;
+    var say;
+    if (dir === 'on') {
+      say = ok.length ? 'That\'s done for your ' + list(ok.map(function (d) { return dyn(lc(d.n)); })) + '. ' + (ok.length === 1 ? 'It' : 'They') + '\'ll be on until ' + dyn(end) + ', and then go back to the normal timetable.' : 'I\'m sorry, I couldn\'t turn your kitchen equipment on from here.';
+      var capd = ok.filter(function (d) { return d.nextOn && before(d.nextOn, end); });
+      if (capd.length) say += ' Your ' + list(capd.map(function (d) { return dyn(lc(d.n)); })) + ' carries on as normal from ' + dyn(capd[0].nextOn) + ', when the timetable turns it on.';
+      if (unconf.length) say += ' I couldn\'t confirm your ' + list(unconf.map(function (d) { return dyn(lc(d.n)); })) + '.';
+      if (offline.length) say += ' Your ' + list(offline.map(function (d) { return dyn(lc(d.n)); })) + (offline.length === 1 ? ' isn\'t' : ' aren\'t') + ' connecting to us, so I couldn\'t switch ' + itThem(offline) + '.';
+      if (notOn.length) say += ' Let\'s try the button on the PowerPause panel for ' + itThem(notOn) + '.';
+      say += ' I\'ve logged this for our IoT team, reference ' + dyn('#' + TKT) + ', so they can find out why it went off.';
+    } else {
+      say = 'That\'s done. Your ' + list(ok.map(function (d) { return dyn(lc(d.n)); })) + ' ' + (ok.length === 1 ? 'is' : 'are') + ' off now. Each one comes back on when it\'s next due on its timetable' + (S.offDur === 'next' ? '' : ', or at ' + dyn(offEnd()) + ' if that\'s sooner') + '.' +
+        (notOn.length ? ' I couldn\'t confirm your ' + list(notOn.map(function (d) { return dyn(lc(d.n)); })) + ', so ' + (notOn.length === 1 ? 'it' : 'they') + ' may still be on.' : '') +
+        ' I\'ve logged it, reference ' + dyn('#' + TKT) + '.';
+    }
+    var autolog = notOn.length
+      ? '<div class="autolog">📋 We\'ve logged this automatically to the IoT helpdesk as ticket ' + tkt(TKT) + '. Some circuits didn\'t confirm or aren\'t connecting, so there may be a problem with the equipment or its internet connection.</div>'
+      : '<div class="autolog">📋 We\'ve logged this automatically to the IoT helpdesk as ticket ' + tkt(TKT) + ', because we switched the kitchen equipment at the pub. You can add notes before you finish.</div>';
+    var card = afterCard(head, TKT, '<div style="margin:0 0 6px">' + rows + '</div><p class="after-line"><b>' + summary + '</b></p>', say, autolog);
+    var next = (dir === 'on' && notOn.length)
+      ? '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'topanel\')">Talk them through the panel button</button></div>'
+      : '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'finish\')">Finish this issue</button></div>';
+    return card + next;
+  }
+
+  // Panel button (the existing OOHDASH-159 J1 script, plain words) for circuits we couldn't switch
+  function panelPath(devs, mode) {
+    if (S.panel === undefined) {
+      var names = list(devs.map(function (d) { return dyn(lc(d.n)); }));
+      var lead = mode === 'none-reachable'
+        ? 'I can see your ' + names + ' ' + (devs.length === 1 ? 'isn\'t' : 'aren\'t') + ' connecting to us at the moment, so I can\'t see or switch ' + itThem(devs) + ' from here.'
+        : 'Let\'s get the ' + names + ' on from the PowerPause panel.';
+      var script = '<p>' + lead + '</p><p>There\'s a button for each piece of equipment on the PowerPause panel. The panel is usually by the kitchen distribution boards, behind the appliance, or on the ceiling. Every appliance we control has a Lighthouse label on it.</p>' +
+        '<p>Find the button for each of them (' + names + ') and press each one <b>once</b>. Please don\'t hold them down.</p>' +
+        '<p>Our team checks it automatically the next working day. It stays on until the next timetable change.</p>';
+      return (mode === 'none-reachable' ? stateList('What Lighthouse can see at ' + SITE + ' right now') : '') +
+        sayBox(script, 'have they come on?') +
+        infoBox('Pressing the button once brings the circuit on until the next timetable change. Holding it down takes the circuit off the system, so ask them not to.<div style="margin-top:6px"><a href="#" onclick="return false">📘 Open the override guide</a></div>') +
+        answers(chip('Yes, they\'ve come on', 'panel:ok') + chip('No, they haven\'t come on', 'panel:fail') + chip('They can\'t find the panel', 'panel:nopanel'));
+    }
+    if (S.panel === 'ok') {
+      known('The rest came on with the button on the PowerPause panel', 'c');
+      return outcomeTicket('Kitchen equipment on — some from the dashboard, the rest from the PowerPause panel',
+        'The IoT team checks why it went off the <b>next working day</b>.',
+        'Great, that\'s everything on. It\'s logged, reference ' + dyn('#' + TKT) + ', and our team checks it the next working day.');
+    }
+    known(S.panel === 'fail' ? 'It didn\'t come on with the button on the PowerPause panel' : 'The customer can\'t find the PowerPause panel', 'c');
+    return S.risk ? p1Outcome() : outcomeTicket('Kitchen equipment off — no immediate risk',
+      'Not everything came on. No immediate risk, so the IoT team picks it up the <b>next working day</b>.',
+      'Thanks. It\'s logged, reference ' + dyn('#' + TKT) + '. Our IoT team picks it up the next working day and will be in touch.');
+  }
+
+  // System says on, customer says off → two customer-answerable questions, then P1 or ticket
+  function conflictPath() {
+    if (S.fuse === undefined) {
+      return stateList('What Lighthouse can see at ' + SITE + ' right now') +
+        sayBox('I can see power is reaching all your kitchen equipment from our end, so Lighthouse isn\'t switching it off. Could you check your main fuse board for me?', 'has anything on the fuse board tripped?') +
+        infoBox('Lighthouse is sending power to every circuit, so the cut is somewhere after our equipment: usually a tripped switch on the fuse board.') +
+        answers(chip('Something had tripped; resetting it fixed it', 'fuse:fixed') + chip('Nothing has tripped', 'fuse:no') + chip('They can\'t check', 'fuse:cant'));
+    }
+    if (S.fuse === 'fixed') {
+      known('A switch on the fuse board had tripped; resetting it fixed it', 'c');
+      return outcomeTicket('Kitchen equipment off — fuse board tripped, fixed on site',
+        'Nothing was switched from here; the customer reset the fuse board. The IoT team checks why it tripped the <b>next working day</b>.',
+        'Glad that\'s sorted. It\'s logged, reference ' + dyn('#' + TKT) + ', so our team can check why it tripped the next working day.');
+    }
+    known(S.fuse === 'no' ? 'Nothing on the fuse board has tripped' : 'The customer can\'t check the fuse board', 'c');
+    if (S.how === undefined) {
+      return sayBox('Thanks.', 'how can you tell it\'s all off?') +
+        answers(chip('The appliances won\'t switch on', 'how:appl') + chip('The lights on the PowerPause panel are off', 'how:panel') + chip('Nothing in the kitchen has power, lights and sockets too', 'how:building'));
+    }
+    var howText = { appl: 'The appliances won\'t switch on', panel: 'The lights on the PowerPause panel are off', building: 'Nothing in the kitchen has power, lights and sockets too' }[S.how];
+    known(howText, 'c');
+    var extraSay = S.how === 'building' ? ' As the lights and sockets are off too, please also call your electrician through your usual route.' : '';
+    if (S.risk) return p1Outcome(extraSay);
+    return outcomeTicket('Kitchen equipment off — Lighthouse shows power on, no immediate risk',
+      'Lighthouse shows power on to every circuit, so nothing could be switched from here. The IoT team picks it up the <b>next working day</b>.',
+      'Thanks. Our equipment is showing power on, so I can\'t fix it from here.' + extraSay + ' It\'s logged, reference ' + dyn('#' + TKT) + ', and our IoT team picks it up the next working day.');
+  }
+
+  function outcomeTicket(subject, line, say) {
+    return afterCard('Ticket created for the IoT team', TKT, '<p class="after-line">' + line + '</p><p class="after-line small">On the ticket: ' + subject + '</p>', say) +
+      '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'finish\')">Finish this issue</button></div>';
+  }
+  function p1Outcome(extraSay) {
+    if (!S.p1Sent) {
+      return sayBox('Thanks. As there\'s an immediate risk to trade or to anyone\'s health and safety, I\'m going to raise this as urgent with our on-call team.' + (extraSay || '')) +
+        infoBox('The customer said there is an immediate risk to trade or health and safety, and the kitchen equipment isn\'t all on. Lighthouse can\'t fix it from here.') +
+        p1WarnBox() + '<div class="outbtns"><button class="btn danger" onclick="P170.go(\'p1send\')">Raise P1</button></div>';
+    }
+    return afterCard('P1 raised', TKT, '<p class="after-line">The on-call agent has been sent a text message and will call the site back.</p><p class="after-line small">On the ticket: Kitchen equipment off — risk to trade or health and safety — P1</p>',
+      'That\'s raised as urgent, reference ' + dyn('#' + TKT) + '. Someone from our on-call team will call you back shortly.') +
+      '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'finish\')">Finish this issue</button></div>';
+  }
+
+  // ---- Kitchen equipment tile: picker with the new "Turn all of it off" chip -------------------
+  function offEnd() { return S.offDur === 60 ? '17:20' : S.offDur === 120 ? '18:20' : null; }
+  function offUntil(d) {
+    if (S.offDur === 'next') return d.offNext || '07:00 tomorrow';
+    var e = offEnd();
+    return d.offNext === '17:00' && before('17:00', e) ? '17:00' : e;
+  }
+  function kitchenFlow() {
+    var on = S.devs.filter(function (d) { return d.st === 'on'; });
+    if (S.kSel === undefined) {
+      return sayBox('', 'which piece of kitchen equipment is the problem?') +
+        '<div class="fromlist">📋 <b>From this site\'s equipment list.</b> These are the kitchen circuits Lighthouse controls here; the names come from this site, not a fixed list.</div>' +
+        answers(S.devs.map(function (d) { return '<button class="chip ans">' + d.n + '</button>'; }).join('') +
+          '<button class="chip ans">Several / all of it</button>' + chip('<span class="p170-new">NEW</span> They want it all turned off', 'kall-off') + '<button class="chip ans">Something not on this list</button>');
+    }
+    if (!S._kOffLine) { known('The customer wants all the kitchen equipment turned off', 'c'); S._kOffLine = 1; }
+    if (S.offDur === undefined) {
+      return stateList('What Lighthouse can see at ' + SITE + ' right now') +
+        sayBox('I can turn your kitchen equipment off from here. Each piece comes back on by itself when it\'s next due on its timetable, so it\'s ready for your next service.', 'until when do you need it off?') +
+        infoBox('<p>Off never runs past each circuit\'s next timetable "on" time, so the next service isn\'t affected. The ' + dyn('dishwasher') + ' has no timetable, so if they pick "Until it\'s next due on" it comes back on at ' + dyn('07:00 tomorrow') + '.</p><p>Nothing in the timetable is changed.</p>') +
+        answers(chip('1 hour', 'off:60') + chip('2 hours', 'off:120') + chip('Until it\'s next due on', 'off:next'));
+    }
+    if (S.step === undefined) {
+      var rows = on.map(function (d) { return '<li>' + dyn(d.n) + ': off until ' + dyn(offUntil(d)) + '</li>'; }).join('');
+      return '<div class="reco"><b class="hd">Turn off ' + on.length + ' kitchen circuits</b><ul style="margin:4px 0 0 18px">' + rows + '</ul>' +
+        warnBox('this turns all the kitchen equipment off at the site straight away, including anything that\'s cooking or washing. Make sure the customer is ready.') +
+        '<div class="outbtns"><button class="btn primary" onclick="P170.go(\'sendoff\')">Turn off ' + on.length + ' circuits</button><button class="btn" onclick="P170.go(\'offback\')">Back</button></div></div>';
+    }
+    if (S.step === 'sending' || S.step === 'sent') return resultCard(on, [], 'off');
+    if (S.step === 'done') return S.doneHtml;
+    return '';
+  }
+
+  // ---- actions --------------------------------------------------------------------------------
+  function runSend(targets) {
+    S.step = 'sending'; S.results = [];
+    var i = 0;
+    function next() {
+      if (!S || S.step !== 'sending') return;
+      if (i >= targets.length) { S.step = 'sent'; render(); return; }
+      S.results.push(targets[i].res); i++; render();
+      setTimeout(next, 700);
+    }
+    render(); setTimeout(next, 700);
+  }
+  function go(a) {
+    var p = a.split(':');
+    if (p[0] === 'risk') { S.risk = p[1] === '1'; known('Immediate risk to trade or to anyone\'s health and safety: ' + (S.risk ? 'yes' : 'no'), 'c'); }
+    else if (p[0] === 'dur') { S.dur = +p[1]; known('The customer needs it on for ' + durLabel(S.dur), 'c'); S.step = 'confirm'; }
+    else if (a === 'noon') { known('The customer doesn\'t want it turned on', 'c'); S.step = 'noon'; }
+    else if (a === 'back') { S.step = undefined; S.known = S.known.filter(function (k) { return k.t.indexOf('needs it on for') < 0; }); }
+    else if (a === 'send') { runSend(S.devs.filter(function (d) { return d.st === 'off'; })); return; }
+    else if (a === 'topanel') { S.step = 'panel'; }
+    else if (p[0] === 'panel') { S.panel = p[1]; }
+    else if (p[0] === 'fuse') { S.fuse = p[1]; }
+    else if (p[0] === 'how') { S.how = p[1]; }
+    else if (a === 'p1send') { S.p1Sent = 1; }
+    else if (a === 'kall-off') { S.kSel = '__alloff__'; }
+    else if (p[0] === 'off') { S.offDur = p[1] === 'next' ? 'next' : +p[1]; known('The customer needs it off ' + (S.offDur === 'next' ? 'until it\'s next due on' : 'for ' + (S.offDur === 60 ? '1 hour' : '2 hours')), 'c'); }
+    else if (a === 'offback') { S.offDur = undefined; S.known = S.known.filter(function (k) { return k.t.indexOf('needs it off') < 0; }); }
+    else if (a === 'sendoff') { runSend(S.devs.filter(function (d) { return d.st === 'on'; })); return; }
+    else if (a === 'finish') {
+      S.step = 'done';
+      S.doneHtml = '<div class="alert ok"><b>Issue finished.</b> Ticket ' + tkt(TKT) + ' is with the IoT team. When the time is up, the dashboard puts each circuit back to what its timetable says and adds a note to the same ticket.</div>' +
+        '<div class="outbtns"><button class="btn" onclick="P170.home()">Back to the site</button></div>';
+    }
+    render();
+  }
+  function start(tile) {
+    var sc = SCEN[document.getElementById('p170-scen').value];
+    if (sc.tile !== tile) {
+      // the tile clicked doesn't match the scenario: pick the first scenario for that tile
+      var k = Object.keys(SCEN).find(function (x) { return SCEN[x].tile === tile; });
+      document.getElementById('p170-scen').value = k; sc = SCEN[k];
+    }
+    S = { tile: tile, devs: sc.devs(), known: [], results: [] };
+    render();
+  }
+  function home() { S = null; render(); }
+  function pickScen() { var sc = SCEN[document.getElementById('p170-scen').value]; start(sc.tile); }
+  window.P170 = { go: go, start: start, home: home, pickScen: pickScen };
+
+  // ---- control bar ----------------------------------------------------------------------------
+  document.addEventListener('DOMContentLoaded', function () {
+    var bar = document.getElementById('p170-bar');
+    var sel = document.getElementById('p170-scen');
+    Object.keys(SCEN).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = SCEN[k].label; sel.appendChild(o); });
+    document.getElementById('p170-collapse').onclick = function () { document.body.classList.toggle('p170-collapsed'); };
+  });
+})();
+
+</script>
+</body></html>
