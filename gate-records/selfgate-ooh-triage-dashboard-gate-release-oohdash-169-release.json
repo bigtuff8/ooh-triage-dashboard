@@ -1,0 +1,21 @@
+{
+  "run": "selfgate-ooh-triage-dashboard-gate-release-oohdash-169",
+  "phase": "release",
+  "pr": 226,
+  "approvedBy": [
+    "bigtuff8"
+  ],
+  "reviewComments": [
+    "bigtuff8: - Approve release of v1.7.9 to production?: Approve\n\n(submitted via the interactive gate review)\n\n<!-- gate:selected [{\"question\":\"Approve release of v1.7.9 to production?\",\"answer\":\"Approve\"}] -->"
+  ],
+  "mergeCommit": "569780871888760343ab96ab19e5af48eeeeaeb6",
+  "phaseBranch": "gate/release-oohdash-169",
+  "releaseBranch": "main",
+  "stamp": 1796460974182,
+  "selectedOptions": [
+    {
+      "question": "Approve release of v1.7.9 to production?",
+      "answer": "Approve"
+    }
+  ]
+}
