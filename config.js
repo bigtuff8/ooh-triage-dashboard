@@ -266,6 +266,16 @@ export const config = {
         v2DurationToken: (process.env.BOILER_BOOST_V2_DURATION_TOKEN ?? '').trim().toLowerCase() === 'true',
         // 'all' = exempt from BOTH runtime kill-switch AND WRITES_DISABLED (decision 1, OOHDASH-141 design §6).
         revertExempt: env('BOILER_BOOST_REVERT_EXEMPT', 'all')
+    },
+
+    // OOHDASH-170: bulk kitchen switch (turn on / keep on / turn off multiple circuits).
+    // Defaults ON. Acts as an off-switch so the feature can be pulled without a release.
+    kitchenSwitch: {
+        enabled: (process.env.OOH_KITCHEN_SWITCH_ENABLED ?? '').trim().toLowerCase() !== 'false',
+        confirmWindowMs: parseInt(env('OOH_KITCHEN_SWITCH_CONFIRM_MS', '120000'), 10),  // 2 minutes
+        writeGapMs: parseInt(env('OOH_KITCHEN_SWITCH_WRITE_GAP_MS', '500'), 10),         // gap between sequential writes
+        askWhyThresholdMs: parseInt(env('OOH_KITCHEN_ASK_WHY_THRESHOLD_MS', '3600000'), 10),  // 1 hour
+        latestTimeHour: parseInt(env('OOH_KITCHEN_LATEST_TIME_HOUR', '1'), 10)           // 01:00
     }
 };
 

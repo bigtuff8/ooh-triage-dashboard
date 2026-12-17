@@ -202,3 +202,15 @@ The Say box has one voice and comes first, "customer" is used throughout, the pu
 | P1 | Spencer Thompson | Prod round trip and back-to-back writes (switch path working and same-value resend not reaching the device: answered 17 Dec) | Confirm limits |
 | P2 | Spencer Thompson | Does the gate re-apply switchRequested over the device timer? | Timing rule |
 | A–E | James | Answered 17 Dec, see section 0 | — |
+
+## Addendum: answers confirmed after PR #228 (17 December 2026 chat)
+
+Three open questions from section 10 were answered by James and Sam in chat on 17 December 2026, after the decisions PR merged. These answers are recorded here (rule 9: append only) and must be reflected in the build.
+
+| # | Question | Answer | Build effect |
+|---|---|---|---|
+| S1 | P1 script: "you don't need to call back" or "on-call will call you back"? | The kitchen P1 script says "You don't need to call us back; they'll pick it up as soon as they can." (Sam Day, 17 Dec) | Use the "no need to call back" wording on all kitchen P1 results |
+| S2 | Is the IoT team the right team for the timetable-change call? And does a no-risk P2 stay P2 if it won't come on? | IoT team is correct for the timetable contact. A no-risk P2 stays P2 even if a circuit won't come on. (Sam Day, 17 Dec) | Ticket asks IoT team to contact the customer about timetable. Confirm-failure on a no-risk P2 does not raise to P1 |
+| Spencer P2 | Does the gate re-apply switchRequested over the device's own Tuya timer? | "That's fine" — no conflict; the design is unchanged. (Spencer Thompson, 17 Dec) | No change to the revert timing model |
+
+Spencer timing (back-to-back writes, round-trip duration, comment 44696 tag SD-515) is still unanswered. The build uses a configurable gap between writes and a 2-minute confirm window, both as settings.
