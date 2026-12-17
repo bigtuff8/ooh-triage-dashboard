@@ -10,6 +10,7 @@ const CATS = [
     { k: 'heating', ic: '🌡️', t: 'Heating', d: 'Too cold, too hot, turn it off, not working' },
     { k: 'hotwater', ic: '🚿', t: 'Hot water', d: 'None, not enough, too hot' },
     { k: 'kitchen', ic: '🍳', t: 'Kitchen equipment', d: 'Fryers, grills, glasswashers off / turning off' },
+    { k: 'kitchen_on', ic: '🔌', t: 'My kitchen equipment is all off', d: 'Turn on several or all kitchen circuits now' },
     { k: 'lighting', ic: '💡', t: 'External lighting', d: 'Outside / car park lights' },
     { k: 'fan', ic: '🌀', t: 'Extractor fans', d: 'Fans on/off or wrong times' },
     { k: 'fridge', ic: '🧊', t: 'Fridges & freezers', d: 'Temperature alarms, not cooling' },
@@ -1923,6 +1924,548 @@ function bpZoneContinue() {
     flowStep({ need: 'bp-boost', direction: dir, zones: zones });
 }
 
+/* ---- OOHDASH-170: kitchen power-pause helpers (kitchen_on / kitchen_keep / kitchen_off) ---- */
+
+/** Display name for a kitchen circuit, matching the existing kitchen() flow kName. */
+function k170Name(d) {
+    return (d && (d.tuya && d.tuya.displayName || d.zone || d.deviceId)) || 'Kitchen circuit';
+}
+
+/** Current on/off/offline/unknown state of a kitchen circuit. */
+function k170StateOf(d) {
+    if (d.tuya) {
+        const v = d.tuya.verdict;
+        if (v === 'offline' || v === 'fallback') return 'offline';
+        // Off verdicts: A (should be on), C (off, scheduled), D (no tt, always on), off-unknown, hold (off from here)
+        if (v === 'A' || v === 'C' || v === 'D' || v === 'off-unknown' || v === 'hold') return 'off';
+        return 'on'; // B, B-unscheduled, B-outside, E
+    }
+    if (d.readOk === false) return 'unknown';
+    return d.online ? 'unknown' : 'offline';
+}
+
+/**
+ * Role of a circuit in a given flow mode (design section 2).
+ * mode 'on'   → customer says all off, wants them on
+ * mode 'keep' → circuits on, customer wants to keep them on past their off time
+ * mode 'off'  → customer wants some/all turned off
+ */
+function k170Role(d, mode, nowMs) {
+    const st = k170StateOf(d);
+    if (st === 'offline' || st === 'unknown') return 'offline';
+    if (mode === 'on') {
+        if (st === 'on') return 'wrong-way'; // shows on, customer says all off → P1, can't tick
+        // st === 'off'
+        const v = d.tuya && d.tuya.verdict;
+        if (v === 'A' || v === 'D') return 'gap';        // should be on → P1
+        if (v === 'hold') return 'hold';                  // off from here → back to normal
+        if (v === 'off-unknown') return 'cant-tell';      // timetable unreadable → decision B
+        // v === 'C': off, scheduled — check if next-on is before 01:00 tonight
+        const nextOnMs = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOn && d.tuya.schedule.nextOn.atMs;
+        if (!nextOnMs) return 'cant-tell';
+        return nextOnMs <= kitchenLatestMs(nowMs || Date.now()) ? 'due' : 'finished';
+    }
+    if (mode === 'keep') {
+        if (st === 'off') return 'off';                   // already off — not relevant to keep
+        const v = d.tuya && d.tuya.verdict;
+        if (v === 'B-unscheduled') return 'always';       // no timetable, stays on — can't tick
+        return 'ending';                                  // on with an end time (B, B-outside, E)
+    }
+    if (mode === 'off') {
+        if (st === 'off') return 'wrong-way';             // shows off, customer says on → P1
+        return 'switch';                                  // on → can be ticked to turn off
+    }
+    return 'offline';
+}
+
+/** True when a circuit can be ticked in a flow (not offline, wrong-way, always, or already off). */
+function k170CanTick(role) {
+    return role !== 'offline' && role !== 'wrong-way' && role !== 'always' && role !== 'off';
+}
+
+/**
+ * Returns the 01:00 "latest" timestamp for tonight:
+ * before 01:00 AM → 01:00 today; after or at 01:00 AM → 01:00 tomorrow.
+ */
+function kitchenLatestMs(nowMs) {
+    const d = new Date(nowMs);
+    if (d.getHours() < 1) { d.setHours(1, 0, 0, 0); }
+    else { d.setDate(d.getDate() + 1); d.setHours(1, 0, 0, 0); }
+    return d.getTime();
+}
+
+/** Half-hour time slots from just after fromMs up to and including toMs. */
+function halfHourSlots(fromMs, toMs) {
+    const slots = [];
+    const start = new Date(fromMs);
+    const mins = start.getMinutes();
+    if (mins < 30) { start.setMinutes(30, 0, 0); } else { start.setHours(start.getHours() + 1, 0, 0, 0); }
+    let t = start.getTime();
+    while (t <= toMs) { slots.push(t); t += 30 * 60 * 1000; }
+    return slots;
+}
+
+/** Format a millisecond epoch as HH:MM for display. */
+function fmtKitchenTime(ms) {
+    return new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+/* ---- OOHDASH-170 global onclick handlers ---- */
+
+function k170RiskAns(isYes) {
+    const f = state.flow;
+    if (!f || f.data._riskDone) return;
+    f.data.riskYes = !!isYes;
+    f.data._riskDone = 1;
+    doneLine('Immediate risk to trade or to anyone\'s health and safety: ' + (isYes ? 'yes' : 'no'), 'customer');
+    render();
+}
+
+function k170Tick(id) {
+    const f = state.flow;
+    if (!f) return;
+    if (!f.data.ticked) f.data.ticked = {};
+    f.data.ticked[id] = !f.data.ticked[id];
+    render();
+}
+
+function k170SetTime(id, val) {
+    const f = state.flow;
+    if (!f) return;
+    if (!f.data.endMs) f.data.endMs = {};
+    f.data.endMs[id] = val;
+    render();
+}
+
+function k170Confirm() {
+    const f = state.flow;
+    if (!f) return;
+    f.data._confirmed = 1;
+    render();
+}
+
+function k170WhyNext(reason) {
+    const f = state.flow;
+    if (!f) return;
+    f.data.whyReason = reason;
+    if (reason !== 'other') {
+        const lbl = { earlier: 'opening earlier', later: 'staying open later', event: 'a private event', prep: 'prep or a delivery', clean: 'cleaning down' };
+        doneLine('Why: ' + (lbl[reason] || reason), 'customer');
+        f.data._whyDone = 1;
+    }
+    render();
+}
+
+function k170WhyOtherDone() {
+    const f = state.flow;
+    if (!f) return;
+    f.data.whyOther = (f.data.whyOtherText || '').trim() || '(no reason given)';
+    doneLine('Why: ' + f.data.whyOther, 'customer');
+    f.data._whyDone = 1;
+    render();
+}
+
+function k170HowOftenNext(freq) {
+    const f = state.flow;
+    if (!f) return;
+    f.data.whyFreq = freq;
+    f.data._howOftenDone = 1;
+    const lbl = { today: 'just today', regular: 'regularly', unsure: 'not sure yet' };
+    doneLine('How often: ' + (lbl[freq] || freq), 'customer');
+    render();
+}
+
+/* ---- OOHDASH-170 shared plan/result helpers ---- */
+
+/**
+ * Renders the circuit list table (tick boxes + state + timetable + why columns)
+ * and the time picker for each ticked circuit that needs one.
+ */
+function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
+    const ONE_HOUR = 60 * 60 * 1000;
+    const ticked = f.data.ticked || {};
+    const endMs = f.data.endMs || {};
+    const kName = d => k170Name(d);
+    const idJs = id => String(id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+
+    const rows = ks.map(d => {
+        const r = k170Role(d, mode, nowMs);
+        const canT = k170CanTick(r);
+        const isT = canT && !!ticked[d.deviceId];
+        const em = endMs[d.deviceId];
+        const nextOnMs = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOn && d.tuya.schedule.nextOn.atMs;
+        const nextOffMs = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOff && d.tuya.schedule.nextOff.atMs;
+
+        const disabledTitle = r === 'wrong-way'
+            ? (mode === 'on' ? 'Already shows as on — switching won\'t change it' : 'Already shows as off — wrong way')
+            : r === 'offline' ? 'Not connecting to us'
+            : r === 'always' ? 'No timetable — stays on anyway'
+            : r === 'off' ? 'Already off'
+            : '';
+        const checkHtml = canT
+            ? `<input type="checkbox" ${isT ? 'checked ' : ''}data-testid="k170-tick-${esc(d.deviceId)}" onchange="k170Tick('${idJs(d.deviceId)}')" aria-label="Switch ${esc(kName(d))}">`
+            : `<input type="checkbox" disabled title="${esc(disabledTitle)}">`;
+
+        const st = k170StateOf(d);
+        const stateTag = st === 'on' ? '<span class="tag green">On</span>'
+            : st === 'off' ? '<span class="tag amber">Off</span>'
+            : '<span class="tag grey">Not connecting</span>';
+
+        let ttTag = '';
+        if (r === 'gap') ttTag = '<span class="tag red">Should be on</span>';
+        else if (r === 'wrong-way' && mode === 'on') ttTag = '<span class="tag red">Already on</span>';
+        else if (r === 'wrong-way' && mode === 'off') ttTag = '<span class="tag red">Already off</span>';
+        else if (r === 'hold') ttTag = '<span class="tag violet">Off from here</span>';
+        else if (r === 'cant-tell') ttTag = '<span class="tag amber">Can\'t tell</span>';
+        else if (r === 'offline') ttTag = (d.tuya && (d.tuya.verdict === 'A' || d.tuya.verdict === 'D')) ? '<span class="tag red">Should be on</span>' : '<span class="tag grey">Not connecting</span>';
+        else if (r === 'due') ttTag = `<span class="tag grey">Due on ${nextOnMs ? dyn(fmtKitchenTime(nextOnMs)) : '?'}</span>`;
+        else if (r === 'finished') ttTag = `<span class="tag grey">Finished${nextOnMs ? '; next ' + dyn(fmtKitchenTime(nextOnMs)) : ''}</span>`;
+        else if (r === 'ending') ttTag = nextOffMs ? `<span class="tag green">On until ${dyn(fmtKitchenTime(nextOffMs))}</span>` : '<span class="tag green">On</span>';
+        else if (r === 'always') ttTag = '<span class="tag green">No timetable</span>';
+        else if (r === 'switch') ttTag = nextOffMs ? `<span class="tag green">On until ${dyn(fmtKitchenTime(nextOffMs))}</span>` : '<span class="tag green">On</span>';
+
+        let whyText = '';
+        if (r === 'gap') {
+            const v = d.tuya && d.tuya.verdict;
+            const lc = d.tuya && d.tuya.schedule && d.tuya.schedule.lastChange;
+            whyText = v === 'D' ? 'no timetable, meant to be on all the time'
+                : (lc && lc.time ? `should have come on at ${dyn(lc.time)}` : 'should be on by its timetable');
+        } else if (r === 'wrong-way') {
+            const dir = mode === 'on' ? 'off' : 'on';
+            whyText = `<b style="color:#B91C1C">Customer says it's ${dir}, Lighthouse shows ${mode === 'on' ? 'on' : 'off'}.</b>`;
+        } else if (r === 'hold') {
+            const nt = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOn;
+            whyText = 'we turned it off from here earlier' + (nt && nt.time ? `, until ${dyn(nt.time)}` : '');
+        } else if (r === 'offline') {
+            whyText = 'not connecting — can\'t be switched from here';
+        } else if (r === 'due') {
+            whyText = nextOnMs ? `timetable turns it on at ${dyn(fmtKitchenTime(nextOnMs))}` : 'due on later today';
+        } else if (r === 'finished') {
+            const lc = d.tuya && d.tuya.schedule && d.tuya.schedule.lastChange;
+            whyText = (lc && lc.time ? `went off at ${dyn(lc.time)}` : 'went off for the day')
+                + (nextOnMs ? `; next on ${dyn(fmtKitchenTime(nextOnMs))}` : '');
+        } else if (r === 'ending') {
+            whyText = nextOffMs ? `goes off at ${dyn(fmtKitchenTime(nextOffMs))}` : 'on with an end time';
+        } else if (r === 'always') {
+            whyText = 'no timetable — stays on anyway';
+        } else if (r === 'switch') {
+            whyText = nextOffMs ? `on until ${dyn(fmtKitchenTime(nextOffMs))}` : '';
+        }
+
+        // Time picker for ticked circuits that need a time
+        let timePicker = '';
+        if (isT) {
+            if (mode === 'on') {
+                if (r === 'gap') {
+                    timePicker = `<div class="small" style="color:var(--text-secondary)">Follows its timetable from now. No time to pick.</div>`;
+                } else if (r === 'hold') {
+                    timePicker = `<div class="small" style="color:var(--text-secondary)">Back to normal now. No time to pick.</div>`;
+                } else if (r === 'due' && nextOnMs) {
+                    // "Until it's due on" is pre-selected; offer partial-time slots before that
+                    const partSlots = halfHourSlots(nowMs, nextOnMs - 60000); // slots up to 30min before nextOn
+                    const dueChip = `<button class="chip${em === nextOnMs ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${nextOnMs})">Until ${dyn(fmtKitchenTime(nextOnMs))} (when it's due on)</button>`;
+                    const partChips = partSlots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))} only</button>`).join('');
+                    timePicker = `<div class="formrow" style="margin:3px 0 0"><label class="small">Until when?</label><div class="chips">${dueChip}${partChips}</div></div>`;
+                } else {
+                    // 'finished', 'cant-tell': must pick a time
+                    const slots = halfHourSlots(nowMs, latestMs);
+                    timePicker = slots.length
+                        ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Until when? (required)</label><div class="chips">${slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('')}</div></div>`
+                        : `<div class="alert warn small">No time slots available before 01:00. The panel override may help.</div>`;
+                }
+            } else if (mode === 'keep') {
+                // 'ending': pick a time after the circuit's off time, up to 01:00
+                const base = Math.max(nextOffMs || nowMs, nowMs);
+                const slots = halfHourSlots(base, latestMs);
+                timePicker = slots.length
+                    ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Keep on until when? (required)</label><div class="chips">${slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('')}</div></div>`
+                    : `<div class="alert warn small">No slots available after the circuit's off time before 01:00.</div>`;
+            } else if (mode === 'off') {
+                // 'switch': "until it's next due on" or clock times before that
+                const untilDueChip = nextOnMs ? `<button class="chip${em === nextOnMs ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${nextOnMs})">Until it's next due on (${dyn(fmtKitchenTime(nextOnMs))})</button>` : '';
+                const slots = halfHourSlots(nowMs, nextOnMs ? Math.min(nextOnMs - 60000, latestMs) : latestMs).slice(0, 2);
+                const slotChips = slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('');
+                const chips = untilDueChip + slotChips;
+                timePicker = chips
+                    ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Off until when? (required)</label><div class="chips">${chips}</div></div>`
+                    : '';
+            }
+        }
+
+        const rowStyle = 'display:grid;grid-template-columns:24px 110px 90px 140px 1fr;gap:8px;align-items:start;padding:5px 0;border-top:1px solid var(--border-light,#F1F5F9);font-size:13.5px';
+        return `<div style="${rowStyle}">${checkHtml}<span>${dyn(kName(d))}</span>${stateTag}${ttTag}<span style="font-size:12.5px">${whyText}</span></div>` +
+            (timePicker ? `<div style="margin:0 0 6px 24px;font-size:13px">${timePicker}</div>` : '');
+    }).join('');
+
+    // --- Classify for Say box and P1/P2 logic ---
+    const tickedDevs = ks.filter(d => k170CanTick(k170Role(d, mode, nowMs)) && ticked[d.deviceId]);
+    const wrongWayDevs = ks.filter(d => k170Role(d, mode, nowMs) === 'wrong-way');
+    const gapDevs = mode === 'on' ? ks.filter(d => k170Role(d, mode, nowMs) === 'gap') : [];
+    const offlineDevs = ks.filter(d => k170Role(d, mode, nowMs) === 'offline');
+    const isP1Immediate = gapDevs.length > 0 || wrongWayDevs.length > 0;
+    const GrN = l => grammaticalList(l.map(d => dyn(kName(d).toLowerCase())));
+
+    // --- Say box ---
+    const sayParts = [];
+    if (mode === 'on') {
+        if (gapDevs.length) {
+            const isAre = gapDevs.length === 1 ? 'is' : 'are'; const itThem = gapDevs.length === 1 ? 'it' : 'them';
+            sayParts.push(`<p>Your ${GrN(gapDevs)} ${isAre} not on when ${gapDevs.length === 1 ? 'it' : 'they'} should be. I'll turn ${itThem} on and raise it as urgent with the team.</p>`);
+        }
+        if (wrongWayDevs.length) {
+            const ss = wrongWayDevs.length === 1 ? 'shows' : 'show'; const it = wrongWayDevs.length === 1 ? 'it' : 'them';
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as on, so switching ${it} again from here won't change anything. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+        }
+        if (isP1Immediate) sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
+        const holdT = ks.filter(d => k170Role(d, 'on', nowMs) === 'hold' && ticked[d.deviceId]);
+        if (holdT.length) sayParts.push(`<p>I'll put ${holdT.length === 1 ? 'it' : 'them'} back to normal now.</p>`);
+        const dueT = ks.filter(d => k170Role(d, 'on', nowMs) === 'due' && ticked[d.deviceId]);
+        if (dueT.length) {
+            const they = dueT.length === 1 ? 'it goes' : 'they go'; const its = dueT.length === 1 ? 'its' : 'their';
+            sayParts.push(`<p>I'll turn ${GrN(dueT)} on now. ${they} back to ${its} normal timetable when ${dueT.length === 1 ? 'it\'s' : 'they\'re'} next due on.</p>`);
+        }
+        const finT = ks.filter(d => (k170Role(d, 'on', nowMs) === 'finished' || k170Role(d, 'on', nowMs) === 'cant-tell') && ticked[d.deviceId]);
+        if (finT.length) {
+            const hasTime = finT.some(d => typeof endMs[d.deviceId] === 'number');
+            sayParts.push(`<p>I'll turn ${GrN(finT)} on until ${hasTime ? 'the time you\'ve picked' : 'the time we agree'}. ${finT.length === 1 ? 'It goes' : 'They go'} back off at that time.</p>`);
+        }
+        if (offlineDevs.length) {
+            const isntArent = offlineDevs.length === 1 ? 'isn\'t' : 'aren\'t';
+            sayParts.push(`<p>Your ${GrN(offlineDevs)} ${isntArent} connecting to us at the moment, so ${offlineDevs.length === 1 ? 'it' : 'they'} can't be switched from here.</p>`);
+        }
+    } else if (mode === 'keep') {
+        const endingT = ks.filter(d => k170Role(d, 'keep', nowMs) === 'ending' && ticked[d.deviceId]);
+        if (endingT.length) {
+            const hasTime = endingT.some(d => typeof endMs[d.deviceId] === 'number');
+            sayParts.push(`<p>I'll keep ${GrN(endingT)} on until ${hasTime ? 'the time you\'ve picked' : 'the time we agree'}.</p>`);
+        }
+        const alwaysD = ks.filter(d => k170Role(d, 'keep', nowMs) === 'always');
+        if (alwaysD.length) {
+            sayParts.push(`<p>Your ${GrN(alwaysD)} ${alwaysD.length === 1 ? 'has' : 'have'} no timetable, so ${alwaysD.length === 1 ? 'it stays' : 'they stay'} on anyway.</p>`);
+        }
+    } else if (mode === 'off') {
+        const switchT = ks.filter(d => k170Role(d, 'off', nowMs) === 'switch' && ticked[d.deviceId]);
+        if (switchT.length) {
+            const hasTime = switchT.some(d => typeof endMs[d.deviceId] === 'number');
+            sayParts.push(`<p>I'll turn ${GrN(switchT)} off until ${hasTime ? 'the time you\'ve chosen' : 'the time we agree'}.</p>`);
+        }
+        if (wrongWayDevs.length) {
+            const ss = wrongWayDevs.length === 1 ? 'shows' : 'show';
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as off. The customer says ${wrongWayDevs.length === 1 ? 'it\'s' : 'they\'re'} still on. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+            sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
+        }
+    }
+    if (!sayParts.length) sayParts.push(`<p>I'll help with the kitchen equipment at ${dyn(ws.site.siteName)}.</p>`);
+
+    // --- Priority indicator ---
+    let priorityHtml = '';
+    if (mode === 'on' || mode === 'off') {
+        if (isP1Immediate) priorityHtml = infoBox('🚨 This raises a P1 — ' + (gapDevs.length ? 'circuit' + (gapDevs.length > 1 ? 's' : '') + ' should already be on.' : '') + (wrongWayDevs.length ? ' Circuit' + (wrongWayDevs.length > 1 ? 's' : '') + ' showing the wrong way.' : ''));
+        else if (mode === 'on' && f.data.riskYes) priorityHtml = infoBox('P2 to start — if any circuit doesn\'t come on, this is raised to P1 (risk yes, but nothing should be on yet).');
+        else priorityHtml = infoBox('P2 — the IoT team is told on the ticket.');
+    } else {
+        priorityHtml = infoBox('P2 — the IoT team is told on the ticket.');
+    }
+
+    // --- Confirm button (disabled unless all ticked circuits have a time where needed) ---
+    const needsTime = d => {
+        const r = k170Role(d, mode, nowMs);
+        return r !== 'gap' && r !== 'hold';
+    };
+    const confirmReady = tickedDevs.length > 0 && tickedDevs.every(d => {
+        if (!needsTime(d)) return true;
+        const r = k170Role(d, mode, nowMs);
+        // For 'due' circuits the default endMs is set to nextOnMs in init — check it's a number
+        return typeof endMs[d.deviceId] === 'number';
+    });
+    const dirLabel = mode === 'on' ? 'Turn on' : mode === 'keep' ? 'Keep on' : 'Turn off';
+    const confirmLabel = `${dirLabel} ${tickedDevs.length} circuit${tickedDevs.length !== 1 ? 's' : ''}${isP1Immediate && mode !== 'off' ? ' and raise P1' : isP1Immediate ? ' and raise P1' : ''}`;
+    const confirmBtn = confirmReady
+        ? (isP1Immediate ? p1WarnBox() : '') + `<button class="btn ${isP1Immediate ? 'danger' : 'primary'}" data-testid="k170-confirm" onclick="k170Confirm()">${esc(confirmLabel)}</button>`
+        : `<button class="btn primary" disabled aria-disabled="true" data-testid="k170-confirm" title="${tickedDevs.length === 0 ? 'Tick at least one circuit first' : 'Pick a time for each ticked circuit first'}">${esc(tickedDevs.length > 0 ? confirmLabel : dirLabel + ' circuits')}</button>`;
+
+    const hint = mode === 'on' ? 'Untick anything the customer doesn\'t need on.'
+        : mode === 'keep' ? 'Tick what the customer wants kept on.'
+        : 'Tick what the customer wants off. If a circuit shows off but the customer says it\'s on, tick it too — that\'s a wrong-way fault.';
+
+    return `<div class="p170-list" data-testid="k170-plan">
+  <div style="font-weight:600;margin-bottom:4px">What Lighthouse can see at ${dyn(ws.site.siteName)} right now</div>
+  <div class="small" style="margin-bottom:6px">☑ ${esc(hint)}</div>
+  <div style="display:grid;grid-template-columns:24px 110px 90px 140px 1fr;gap:8px;font-size:12px;color:var(--text-secondary);padding-bottom:3px"><span></span><span>Equipment</span><span>Now</span><span>Timetable</span><span>Why</span></div>
+  ${rows}
+  </div>
+  ${sayBox(sayParts.join(''))}
+  ${priorityHtml}
+  <div style="margin-top:12px">${confirmBtn}</div>`;
+}
+
+/** Renders the why question (reason + optionally free text for 'other'). */
+function k170WhyStepHtml(f) {
+    if (!f.data.whyReason) {
+        return sayBox(null, 'Why do they need this?') +
+            answers(
+                '<button class="chip" data-testid="k170-why-earlier" onclick="k170WhyNext(\'earlier\')">Opening earlier than usual</button>' +
+                '<button class="chip" data-testid="k170-why-later" onclick="k170WhyNext(\'later\')">Staying open later than usual</button>' +
+                '<button class="chip" data-testid="k170-why-event" onclick="k170WhyNext(\'event\')">A private event</button>' +
+                '<button class="chip" data-testid="k170-why-prep" onclick="k170WhyNext(\'prep\')">Prep or a delivery</button>' +
+                '<button class="chip" data-testid="k170-why-clean" onclick="k170WhyNext(\'clean\')">Cleaning down</button>' +
+                '<button class="chip" data-testid="k170-why-other" onclick="k170WhyNext(\'other\')">Something else</button>'
+            );
+    }
+    // 'other' selected — collect free text
+    if (f.data.whyReason === 'other' && !f.data._whyDone) {
+        return sayBox(null, 'What\'s the reason in their words?') +
+            `<div class="formrow"><input id="k170why" data-testid="k170-why-other-in" placeholder="e.g. prep for a large event" oninput="state.flow.data.whyOtherText=this.value" value="${esc(f.data.whyOtherText || '')}"></div>` +
+            `<button class="btn primary" data-testid="k170-why-other-done" onclick="k170WhyOtherDone()">Continue</button>`;
+    }
+    return '';
+}
+
+/** Renders the how-often question (just today / regularly / not sure). */
+function k170HowOftenStepHtml() {
+    return sayBox(null, 'Is this just for today, or is it something they need regularly?') +
+        answers(
+            '<button class="chip" data-testid="k170-howoften-today" onclick="k170HowOftenNext(\'today\')">Just today</button>' +
+            '<button class="chip" data-testid="k170-howoften-regular" onclick="k170HowOftenNext(\'regular\')">Regularly</button>' +
+            '<button class="chip" data-testid="k170-howoften-unsure" onclick="k170HowOftenNext(\'unsure\')">Not sure yet</button>'
+        );
+}
+
+/**
+ * Fires POST /api/kitchen-switch. Returns loading HTML immediately; on success sets f.stage=99.
+ * key is a unique string per flow+mode to guard against double-submit.
+ */
+function k170FireSwitch(ws, f, mode, ks) {
+    const key = '_k170sw_' + mode;
+    if (f.data['_out_' + key]) return f.data['_out_' + key];
+    if (f.data['_err_' + key]) {
+        return '<div class="alert err" data-testid="k170-err">Couldn\'t switch the equipment: ' + esc(f.data['_err_' + key]) +
+            ' <button class="chip" onclick="state.flow.data[\'_err_' + key + '\']=null;state.flow.data._k170_pend=null;render()">Try again</button></div>';
+    }
+    if (f.data._k170_pend) return '<div class="alert info" data-testid="k170-sending">Sending to the equipment…</div>';
+
+    const ticked = f.data.ticked || {};
+    const endMs = f.data.endMs || {};
+    const nowMs = Date.now();
+    const reasonLabels = { earlier: 'opening earlier', later: 'staying open later', event: 'a private event', prep: 'prep or a delivery', clean: 'cleaning down', other: f.data.whyOther || 'something else' };
+
+    const circuits = ks
+        .filter(d => k170CanTick(k170Role(d, mode, nowMs)) && ticked[d.deviceId])
+        .map(d => {
+            let em = endMs[d.deviceId];
+            if (em === 'timetable') em = null;
+            if (em === 'back-now') em = nowMs;
+            return { deviceId: d.deviceId, endMs: (typeof em === 'number' ? em : null) };
+        });
+
+    if (!circuits.length) {
+        return infoBox('No circuits ticked. Go back and tick at least one.') +
+            `<button class="btn" onclick="state.flow.data._confirmed=null;state.flow.data._whyDone=null;state.flow.data._howOftenDone=null;render()">Back</button>`;
+    }
+
+    const body = {
+        siteNo: ws.site.siteNo,
+        confirmToken: state.confirmToken,
+        direction: mode,
+        circuits,
+        whyReason: f.data.whyReason ? (reasonLabels[f.data.whyReason] || f.data.whyReason) : null,
+        whyFrequency: f.data.whyFreq || null,
+        riskYes: !!(f.data.riskYes),
+        callerWords: (f.data.freeText || null),
+        ...callFields()
+    };
+
+    f.data._k170_pend = 1;
+    render();
+
+    api.post('/api/kitchen-switch', body).then(res => {
+        f.data._k170_pend = null;
+        f.data._k170_result = res;
+        const tkt = res && res.ticket;
+        const pri = (res && res.priority) || 'P2';
+        registerIssue(
+            (mode === 'on' ? 'Kitchen circuits turned on' : mode === 'keep' ? 'Kitchen circuits kept on' : 'Kitchen circuits turned off'),
+            pri === 'P1' ? 'red' : 'blue',
+            tkt ? tkt.id : null
+        );
+        if (tkt) f.data._ticketId = tkt.id;
+        const html = k170ResultHtml(ws, f, mode, ks);
+        f.data['_out_' + key] = html;
+        f.stage = 99;
+        f.data._outcomeHtml = html;
+        notesDraftClear();
+        render();
+    }).catch(err => {
+        f.data._k170_pend = null;
+        f.data['_err_' + key] = err.message;
+        render();
+    });
+
+    return '<div class="alert info" data-testid="k170-sending">Sending to the equipment…</div>';
+}
+
+/** Builds the result card HTML after /api/kitchen-switch succeeds. */
+function k170ResultHtml(ws, f, mode, ks) {
+    const res = f.data._k170_result;
+    if (!res) return '';
+    const tkt = res.ticket;
+    const priority = res.priority || 'P2';
+    const raisedToP1 = !!res.raisedToP1;
+    const circuitResults = res.circuits || [];
+    const kName = d => k170Name(d);
+
+    const circuitRows = circuitResults.map(cr => {
+        const d = ks.find(x => x.deviceId === cr.deviceId);
+        const name = d ? kName(d) : esc(String(cr.deviceId));
+        let icon, text;
+        if (cr.outcome === 'confirmed') {
+            icon = '✅';
+            const em = (f.data.endMs || {})[cr.deviceId];
+            const timePart = (typeof em === 'number') ? ` until ${dyn(fmtKitchenTime(em))}` : (mode === 'on' ? ', following its timetable' : '');
+            text = (mode === 'on' ? 'on' : mode === 'keep' ? 'kept on' : 'off') + timePart;
+        } else if (cr.outcome === 'not-confirmed') {
+            icon = '⏳'; text = 'sent, but it hasn\'t confirmed yet. We keep checking for 2 minutes.';
+        } else {
+            icon = '❌'; text = 'not connecting to us, so nothing was sent.';
+        }
+        return `<div style="padding:2px 0"><span style="margin-right:6px">${icon}</span><span>${dyn(name)}: ${text}</span></div>`;
+    }).join('');
+
+    const confirmedN = circuitResults.filter(c => c.outcome === 'confirmed').length;
+    const unconfirmedN = circuitResults.filter(c => c.outcome === 'not-confirmed').length;
+    const offlineN = circuitResults.filter(c => c.outcome !== 'confirmed' && c.outcome !== 'not-confirmed').length;
+
+    // Say box script
+    let script = '';
+    if (priority === 'P1' || raisedToP1) {
+        script = `I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can.` + (tkt ? ` Reference ${dyn(tkt.id)}.` : '');
+    } else {
+        const what = mode === 'on' ? 'turned on' : mode === 'keep' ? 'kept on' : 'turned off';
+        script = confirmedN
+            ? `That's ${esc(String(confirmedN))} circuit${confirmedN !== 1 ? 's' : ''} ${what}. It's logged${tkt ? ', reference ' + dyn(tkt.id) : ''}.`
+            : `I sent the instruction. It's logged${tkt ? ', reference ' + dyn(tkt.id) : ''}.`;
+        if (unconfirmedN) script += ` ${unconfirmedN === 1 ? 'One hasn\'t confirmed yet' : unconfirmedN + ' haven\'t confirmed yet'} — we keep checking for 2 minutes.`;
+        if (offlineN) script += ` ${offlineN === 1 ? 'One couldn\'t be reached' : offlineN + ' couldn\'t be reached'}, so the panel may help.`;
+    }
+
+    // Priority note
+    const priorityNote = (priority === 'P1' || raisedToP1)
+        ? `<p class="after-line" data-testid="k170-p1-dispatch">The on-call agent has been sent a text message.</p>`
+        : `<p class="after-line">The IoT team picks this up the <b>next working day</b>.</p>`;
+
+    // Panel note for unconfirmed/offline
+    const panelHtml = (unconfirmedN > 0 || offlineN > 0)
+        ? `<p class="after-line"><b>For circuits that didn't confirm:</b> the override button on the PowerPause panel brings each one on until the next timetable change. ${guideLink()}</p>`
+        : '';
+
+    const headline = mode === 'on' ? 'Kitchen circuits turned on' : mode === 'keep' ? 'Kitchen circuits kept on' : 'Kitchen circuits turned off';
+
+    return afterCard('k170-result', headline, tkt ? tkt.id : null,
+        (circuitRows ? `<div data-testid="k170-circuit-results" style="margin:4px 0">${circuitRows}</div>` : '') + priorityNote + panelHtml,
+        script) +
+        '%%NOTESPOST%%' + outButtons();
+}
+
 /* ------------------------ flow renderers ------------------------ */
 const FLOWR = {
     heating(ws, f) {
@@ -2397,7 +2940,7 @@ const FLOWR = {
                     `<button class="chip" data-testid="kitchen-circuit-${i}" onclick="flowStep({kSel:'${String(d.deviceId).replace(/'/g, "\\\\'")}'})">${dyn(kName(d))}</button>`).join('');
                 return `<div data-testid="kitchen-picker">${sayBox('', 'which piece of kitchen equipment is the problem?')}
    <div class="fromlist" data-testid="from-equipment-list">📋 <b>From this site's equipment list.</b> These are the kitchen circuits Lighthouse controls here; the names come from this site, not a fixed list.</div>
-   ${answers(chips + '<button data-testid="kitchen-all" class="chip" onclick="flowStep({kSel:\'__all__\'})">Several / all of it</button><button data-testid="kitchen-not-listed" class="chip" onclick="flowStep({kSel:\'__other__\'})">Something not on this list</button>')}</div>`;
+   ${answers(chips + '<button data-testid="kitchen-all" class="chip" onclick="startFlow(\'kitchen_on\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >Several / all of it</button><button data-testid="kitchen-keep-on-later" class="chip" onclick="startFlow(\'kitchen_keep\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want it kept on later</button><button data-testid="kitchen-off-some" class="chip" onclick="startFlow(\'kitchen_off\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want some or all of it turned off</button><button data-testid="kitchen-not-listed" class="chip" onclick="flowStep({kSel:\'__other__\'})">Something not on this list</button>')}</div>`;
             }
         }
 
@@ -2620,6 +3163,184 @@ const FLOWR = {
                 OohCaptureClass: 'kitchen-powerpause'
             })
         });
+    },
+
+    // OOHDASH-170 — bulk kitchen power-pause (on / keep / off)
+
+    kitchen_on(ws, f) {
+        // "My kitchen equipment is all off" — turn on ticked circuits now.
+        const ks = ws.devices.filter(d => d.kind === 'kitchen');
+        if (!ks.length) {
+            return infoBox('No kitchen circuits found on Lighthouse at this site.') +
+                outcomeCaptured(f, 'ko-no-ks', {
+                    subject: 'Kitchen equipment not on Lighthouse',
+                    detail: 'No kitchen circuits at this site in Lighthouse.',
+                    script: () => 'Lighthouse doesn\'t manage any kitchen equipment at your site. Please contact your service contractor.',
+                    OohCaptureClass: 'kitchen-powerpause'
+                });
+        }
+
+        const nowMs = Date.now();
+        const latestMs = kitchenLatestMs(nowMs);
+        const ONE_HOUR = 60 * 60 * 1000;
+
+        // Initialise ticked / endMs defaults once
+        if (!f.data._k170init) {
+            f.data._k170init = 1;
+            f.data.ticked = {}; f.data.endMs = {};
+            ks.forEach(d => {
+                const r = k170Role(d, 'on', nowMs);
+                f.data.ticked[d.deviceId] = k170CanTick(r);
+                if (r === 'gap') f.data.endMs[d.deviceId] = 'timetable';
+                else if (r === 'hold') f.data.endMs[d.deviceId] = 'back-now';
+                else if (r === 'due') {
+                    const nx = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOn && d.tuya.schedule.nextOn.atMs;
+                    f.data.endMs[d.deviceId] = nx || null;
+                } else { f.data.endMs[d.deviceId] = null; }
+            });
+        }
+
+        // ── 1. Risk question ─────────────────────────────────────────────────────
+        if (!f.data._riskDone) {
+            return infoBox('<p>Yes is a P1 straight away; this also becomes a P1 if any circuit should already be on or shows the wrong way.</p>') +
+                sayBox('', RISK_ASK) +
+                answers('<button class="chip" data-testid="k170-risk-yes" onclick="k170RiskAns(1)">Yes</button>' +
+                    '<button class="chip" data-testid="k170-risk-no" onclick="k170RiskAns(0)">No</button>');
+        }
+
+        // ── Result / loading / error ─────────────────────────────────────────────
+        if (f.data._k170_result) return k170ResultHtml(ws, f, 'on', ks);
+        if (f.data._k170_pend) return '<div class="alert info" data-testid="k170-sending">Sending to the equipment…</div>';
+        if (f.data['_err__k170sw_on']) {
+            return '<div class="alert err" data-testid="k170-err">Couldn\'t switch the equipment: ' + esc(f.data['_err__k170sw_on']) +
+                ' <button class="chip" onclick="state.flow.data[\'_err__k170sw_on\']=null;state.flow.data._k170_pend=null;render()">Try again</button></div>';
+        }
+
+        // ── After confirm: why? ──────────────────────────────────────────────────
+        if (f.data._confirmed && !f.data._whyDone) {
+            // Compute once whether we need the why question
+            if (f.data._needWhy === undefined) {
+                const ticked = f.data.ticked || {}; const endMs = f.data.endMs || {};
+                const hasFinished = ks.some(d => {
+                    const r = k170Role(d, 'on', nowMs);
+                    return (r === 'finished' || r === 'cant-tell') && ticked[d.deviceId];
+                });
+                let maxOut = 0;
+                ks.filter(d => k170CanTick(k170Role(d, 'on', nowMs)) && ticked[d.deviceId]).forEach(d => {
+                    const em = endMs[d.deviceId];
+                    if (typeof em === 'number') maxOut = Math.max(maxOut, em - nowMs);
+                });
+                f.data._needWhy = hasFinished || maxOut > ONE_HOUR ? 1 : 0;
+            }
+            if (f.data._needWhy) {
+                const h = k170WhyStepHtml(f);
+                if (h) return h;
+            }
+            if (!f.data._whyDone) f.data._whyDone = 1;
+        }
+
+        // ── After why: how often? ────────────────────────────────────────────────
+        if (f.data._confirmed && f.data._whyDone && !f.data._howOftenDone) return k170HowOftenStepHtml();
+
+        // ── All questions answered: fire API ─────────────────────────────────────
+        if (f.data._confirmed && f.data._whyDone && f.data._howOftenDone) return k170FireSwitch(ws, f, 'on', ks);
+
+        // ── Plan step ────────────────────────────────────────────────────────────
+        return k170PlanStep(ws, f, 'on', ks, nowMs, latestMs);
+    },
+
+    kitchen_keep(ws, f) {
+        // "They want it kept on later" — keep ticked circuits on past their off time.
+        const ks = ws.devices.filter(d => d.kind === 'kitchen');
+        if (!ks.length) {
+            return infoBox('No kitchen circuits found on Lighthouse at this site.') +
+                outcomeCaptured(f, 'kk-no-ks', {
+                    subject: 'Kitchen equipment not on Lighthouse',
+                    detail: 'No kitchen circuits at this site in Lighthouse.',
+                    script: () => 'Lighthouse doesn\'t manage any kitchen equipment at your site.',
+                    OohCaptureClass: 'kitchen-powerpause'
+                });
+        }
+
+        const nowMs = Date.now();
+        const latestMs = kitchenLatestMs(nowMs);
+
+        if (!f.data._k170init) {
+            f.data._k170init = 1;
+            f.data.ticked = {}; f.data.endMs = {};
+            ks.forEach(d => {
+                const r = k170Role(d, 'keep', nowMs);
+                // Pre-tick 'ending' circuits (on with an end time — customer wants to keep them on)
+                f.data.ticked[d.deviceId] = r === 'ending';
+                f.data.endMs[d.deviceId] = null;
+            });
+        }
+
+        // ── Result / loading / error ─────────────────────────────────────────────
+        if (f.data._k170_result) return k170ResultHtml(ws, f, 'keep', ks);
+        if (f.data._k170_pend) return '<div class="alert info" data-testid="k170-sending">Sending to the equipment…</div>';
+        if (f.data['_err__k170sw_keep']) {
+            return '<div class="alert err" data-testid="k170-err">Couldn\'t switch the equipment: ' + esc(f.data['_err__k170sw_keep']) +
+                ' <button class="chip" onclick="state.flow.data[\'_err__k170sw_keep\']=null;state.flow.data._k170_pend=null;render()">Try again</button></div>';
+        }
+
+        // ── After confirm: why (always for keep — Decision D) ───────────────────
+        if (f.data._confirmed && !f.data._whyDone) {
+            const h = k170WhyStepHtml(f);
+            if (h) return h;
+            if (!f.data._whyDone) f.data._whyDone = 1;
+        }
+
+        // ── After why: how often? ────────────────────────────────────────────────
+        if (f.data._confirmed && f.data._whyDone && !f.data._howOftenDone) return k170HowOftenStepHtml();
+
+        // ── All questions answered: fire API ─────────────────────────────────────
+        if (f.data._confirmed && f.data._whyDone && f.data._howOftenDone) return k170FireSwitch(ws, f, 'keep', ks);
+
+        // ── Plan step ────────────────────────────────────────────────────────────
+        return k170PlanStep(ws, f, 'keep', ks, nowMs, latestMs);
+    },
+
+    kitchen_off(ws, f) {
+        // "They want some or all of it turned off" — turn off ticked circuits.
+        const ks = ws.devices.filter(d => d.kind === 'kitchen');
+        if (!ks.length) {
+            return infoBox('No kitchen circuits found on Lighthouse at this site.') +
+                outcomeCaptured(f, 'koff-no-ks', {
+                    subject: 'Kitchen equipment not on Lighthouse',
+                    detail: 'No kitchen circuits at this site in Lighthouse.',
+                    script: () => 'Lighthouse doesn\'t manage any kitchen equipment at your site.',
+                    OohCaptureClass: 'kitchen-powerpause'
+                });
+        }
+
+        const nowMs = Date.now();
+        const latestMs = kitchenLatestMs(nowMs);
+
+        if (!f.data._k170init) {
+            f.data._k170init = 1;
+            f.data.ticked = {}; f.data.endMs = {};
+            ks.forEach(d => {
+                const r = k170Role(d, 'off', nowMs);
+                // Pre-tick 'switch' circuits (those that are on and can be turned off)
+                f.data.ticked[d.deviceId] = r === 'switch';
+                f.data.endMs[d.deviceId] = null;
+            });
+        }
+
+        // ── Result / loading / error ─────────────────────────────────────────────
+        if (f.data._k170_result) return k170ResultHtml(ws, f, 'off', ks);
+        if (f.data._k170_pend) return '<div class="alert info" data-testid="k170-sending">Sending to the equipment…</div>';
+        if (f.data['_err__k170sw_off']) {
+            return '<div class="alert err" data-testid="k170-err">Couldn\'t switch the equipment: ' + esc(f.data['_err__k170sw_off']) +
+                ' <button class="chip" onclick="state.flow.data[\'_err__k170sw_off\']=null;state.flow.data._k170_pend=null;render()">Try again</button></div>';
+        }
+
+        // ── After confirm: fire API (no why/how-often for off) ──────────────────
+        if (f.data._confirmed) return k170FireSwitch(ws, f, 'off', ks);
+
+        // ── Plan step ────────────────────────────────────────────────────────────
+        return k170PlanStep(ws, f, 'off', ks, nowMs, latestMs);
     },
 
     lighting(ws, f) {
