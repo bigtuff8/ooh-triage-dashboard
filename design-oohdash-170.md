@@ -54,6 +54,23 @@ DECISION: Kitchen equipment "Several / all of it", which today goes to the panel
 
 Prototype: the real OOH page in fixture capture, with ten scenarios, each at its own call time. It's at `docs/design/OOHDASH-170-design-prototype.html` in this branch, and the PR body links to it directly.
 
+## 0. Final decisions (17 December 2026), which override anything below
+
+James answered in chat after PR #227 merged. Where the text below says otherwise, this section wins.
+
+| # | Decision | What the build does |
+|---|---|---|
+| A | Risk yes when nothing is due on yet | **P2, then P1 if it fails.** If every ticked circuit confirms, it stays a P2 and the IoT team is told. If any ticked circuit doesn't come on (not confirmed after the 2-minute check, couldn't reach, or not connecting), the same ticket is raised to a P1 with the reason "customer said there's a risk to trade; circuit X didn't come on". The P1 is raised after the result, not at the moment of switching. Risk yes alongside a real fault (a gap, or shows the wrong way) is still a P1 straight away |
+| B | A timetable we can't read | Treat it as not due; the agent picks a clock time; P2 unless one of the P1 rules applies |
+| C | The customer doesn't want it on, but there's a gap or it shows the wrong way | Still a P1, because the fault is visible |
+| D | Asking why after it has gone off, or when keeping it on later | Ask every time; the ticket asks the IoT team to contact the customer only when it's more than an hour |
+| E | Kitchen equipment "Several / all of it" | Goes into the new tick-box flow, replacing the old panel-button script |
+| Wrong way | Lighthouse already shows the state the customer wants | **Send nothing.** A same-value write doesn't reach the device, so there's no "send it again". The Say box says: "From here it already shows as on, so switching it again from here won't change anything. I'm raising it as urgent with the team now, so there's no need to call back." Then the fuse-board check (or, for off, switch it off at the appliance if it's safe) and a P1. These circuits can't be ticked to switch, and no "sent again" result exists |
+| Spencer P1 | Is the switch path working in production? | Yes (James, 17 Dec). Not a build blocker |
+| Sam S3 | 01:00 as the latest time | Confirmed |
+
+Still open for the build: Sam S1 (P1 call-back wording), Sam S2 (right team for the timetable call), Spencer timing and back-to-back writes, Spencer P2 (device timers).
+
 ## 1. The rules
 
 | Rule | Source |
@@ -62,8 +79,8 @@ Prototype: the real OOH page in fixture capture, with ten scenarios, each at its
 | The turn-on options depend on the time of the call against each circuit's timetable. There are no fixed durations. | 10 Dec comment (replaces D3 = A) |
 | More than an hour outside the timetable: the agent asks why and how often, and the ticket asks the IoT team to contact the customer about a timetable change | 10 Dec comment |
 | Tick boxes let the agent switch only some circuits, in all three directions | 10 Dec comment |
-| When Lighthouse shows the state the customer is asking for, the agent sends the instruction again, raises a P1 in parallel, and the customer needn't call back | 10 Dec comment |
-| Nothing is turned on later than 01:00 | Sam S3 (pending), as heating |
+| When Lighthouse shows the state the customer is asking for, nothing is sent (a same-value write doesn't reach the device); the agent says so, checks the fuse board or appliance, and raises a P1; the customer needn't call back | 10 Dec comment, 17 Dec decision |
+| Nothing is turned on later than 01:00 | Confirmed 17 Dec |
 
 ## 2. How each circuit is placed
 
@@ -72,7 +89,7 @@ This uses the live `kitchenCircuitVerdict` and the schedule state in `services/t
 | Place (Timetable column) | From the data | What the agent can offer | Priority on its own |
 |---|---|---|---|
 | Should be on (red) | schedule `on` or `none`, and off or not connecting | Turn on; it then follows its timetable | P1 |
-| Shows the wrong way | On when the customer says off, or off when they say on | Send the instruction again, then check with the customer | P1 |
+| Shows the wrong way | On when the customer says off, or off when they say on | Nothing sent; say it already shows that way, check with the customer | P1 |
 | Due on at HH:MM | schedule `off`, next on before 01:00 | "On now until it's due on". If that's more than an hour, also "only for part of that time" | P2 |
 | Finished for the day | schedule `off`, next on tomorrow | Until a clock time on the half hour, up to 01:00 | P2 |
 | On until HH:MM (in "kept on later") | schedule `on`, on now | Kept on until a clock time after its off time, up to 01:00 | P2 |
@@ -97,15 +114,15 @@ This uses the live `kitchenCircuitVerdict` and the schedule state in `services/t
 | 9 | Should be on, all off | Turn on and raise P1; no time | P1 |
 | 10 | Split: some should be on, some due later | Gap first; one press turns all on and raises the P1 | P1 |
 | 11 | No timetable and off | Should be on all the time, so it's a gap | P1 |
-| 12 | Lighthouse shows on, customer says off | Send again, P1, check with the customer, fuse board, electrician if no power at all | P1 |
-| 13 | Lighthouse shows off, customer says on, wants it off | Tick it; send off again; P1; check; switch off at the appliance if safe | P1 |
-| 14 | Lighthouse shows on, not due, customer says off | Send again with a time choice; P1 (was P2 in revision 2) | P1 |
+| 12 | Lighthouse shows on, customer says off | Nothing sent, P1, check with the customer, fuse board, electrician if no power at all | P1 |
+| 13 | Lighthouse shows off, customer says on, wants it off | Can't be ticked; nothing sent; P1; check; switch off at the appliance if safe | P1 |
+| 14 | Lighthouse shows on, not due, customer says off | Nothing sent; P1 (was P2 in revision 2) | P1 |
 | 15 | Not connecting, should be on | Can't switch; panel button; gap | P1 |
 | 16 | Not connecting, not due | Can't switch; panel button | P2 |
 | 17 | Nothing reachable | "Raise P1 only", or the panel button on a P2 | P1 or P2 |
 | 18 | Some don't confirm (⏳ or ❌) | Panel button for those; added to the ticket | Unchanged |
 | 19 | Customer only needs some of it | Untick the rest; the script names only those ticked | By the rule |
-| 20 | Risk yes, nothing due | Turn on and raise P1 (decision A) | P1 |
+| 20 | Risk yes, nothing due | Turn on; P2 if all confirm, raised to P1 if any doesn't come on (decision A) | P2, then P1 on failure |
 | 21 | Doesn't want it on, nothing due | Log it | P2 |
 | 22 | Doesn't want it on, something should be on or shows the wrong way | Raise P1 only (decision C) | P1 |
 | 23 | We turned it off from here earlier | Back to normal now | P2 |
@@ -138,7 +155,6 @@ This uses the live `kitchenCircuitVerdict` and the schedule state in `services/t
 | Result | Icon | Row text | Counts as done? |
 |---|---|---|---|
 | Confirmed | ✅ | "Fryer: on now, then its timetable keeps it on from 17:00", "on until 00:30", "kept on until 00:30" | Yes |
-| Sent again (it already showed that state) | ✅ | "instruction sent again (Lighthouse already showed it on)" | **No.** It's counted separately, and the agent checks with the customer |
 | Not confirmed yet | ⏳ | "sent, but it hasn't confirmed yet. We keep checking for 2 minutes." | No |
 | Couldn't reach | ❌ | "we couldn't reach it, so it wasn't turned on." | No |
 | Not connecting | — | "not connecting to us, so nothing was sent." | No |
@@ -160,7 +176,7 @@ Times are stored as exact instants and shown in UK time. The "more than an hour"
 
 ## 8. Backend shape (for the build plan, not decided here)
 
-One route takes a site, a direction (on, keep or off), the ticked circuits, the chosen end (until due on, a clock time, or until next on), and the answers to why and how often. It works out the P1 or P2 server-side by the rule in section 1 and creates one Zendesk ticket: `urgent` on a P1, otherwise `normal`. The contact line goes first on the ticket when the switch is more than an hour outside the timetable. It then calls the existing per-device dispatch for each circuit, including the "already that state" resend, and returns each result. The kill-switch, writes-disabled and refrigeration guards are unchanged.
+One route takes a site, a direction (on, keep or off), the ticked circuits, the chosen end (until due on, a clock time, or until next on), and the answers to why and how often. It works out the P1 or P2 server-side by the rule in section 1 and creates one Zendesk ticket: `urgent` on a P1, otherwise `normal`. The contact line goes first on the ticket when the switch is more than an hour outside the timetable. It then calls the existing per-device dispatch for each circuit, skips circuits that already show the wanted state, and returns each result. The kill-switch, writes-disabled and refrigeration guards are unchanged.
 
 ## 9. Wording checks done
 
@@ -182,7 +198,7 @@ The Say box has one voice and comes first, "customer" is used throughout, the pu
 |---|---|---|---|
 | S1 | Sam Day | P1 script: "you don't need to call back" or "on-call will call you back"? | Build copy |
 | S2 | Sam Day | Is the IoT team the right one to call about timetable changes? And does a P2 stay a P2 if it won't come on? | Build logic |
-| S3 | Sam Day | 01:00 as the latest kitchen time? | The cut-off setting |
-| P1 | Spencer Thompson | Prod round trip, back-to-back writes, and whether a same-value resend reaches the device | Confirm limits; whether "send again" does anything |
+| S3 | Sam Day | 01:00 as the latest kitchen time? Confirmed 17 Dec | — |
+| P1 | Spencer Thompson | Prod round trip and back-to-back writes (switch path working and same-value resend not reaching the device: answered 17 Dec) | Confirm limits |
 | P2 | Spencer Thompson | Does the gate re-apply switchRequested over the device timer? | Timing rule |
-| A–E | James | The five decisions in the header | Build logic |
+| A–E | James | Answered 17 Dec, see section 0 | — |
