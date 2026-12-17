@@ -843,3 +843,229 @@ export async function dispatchBoilerBoost({ operator, confirmToken, siteNo, devi
     actions.set(actionId, { ...action, _boilerBoost: true });
     return action;
 }
+
+/* ------------------------------------------------------------------ */
+/* OOHDASH-170 — bulk kitchen switch dispatch                          */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Dispatches a bulk kitchen switch (turn on, keep on, or turn off multiple circuits).
+ * One ticket per call; confirms each write before moving to the next.
+ * Follows the boilerBoost pattern: sequential writes, synchronous confirmation per circuit.
+ *
+ * @param {object} opts
+ * @param {object} opts.operator - { id, name, email }
+ * @param {string} opts.confirmToken - site confirmation token
+ * @param {string|number} opts.siteNo - house ID
+ * @param {'on'|'keep'|'off'} opts.direction
+ * @param {Array<{deviceId:string, endMs?:number}>} opts.circuits - circuits to switch
+ * @param {string|null} opts.whyReason - reason given (ask-why answer)
+ * @param {string|null} opts.whyFrequency - frequency given (ask-why answer)
+ * @param {boolean} opts.riskYes - customer said there is a risk to trade
+ * @param {string|null} opts.callerWords - verbatim caller quote
+ */
+export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, direction, circuits, whyReason, whyFrequency, riskYes, callerWords }) {
+    // F004 — confirm check (non-consuming first, then consume before first write)
+    if (!resolution.isConfirmed(confirmToken, siteNo, operator.id)) {
+        throw Object.assign(new Error('Confirm the site before switching kitchen equipment.'), { status: 409 });
+    }
+
+    // F016 — kill-switch
+    const blocked = await killswitch.writesBlocked(siteNo);
+    if (blocked) throw Object.assign(new Error(blocked), { status: 423 });
+
+    // Feature flag
+    if (!config.kitchenSwitch?.enabled) {
+        throw Object.assign(new Error('Kitchen switch is not currently enabled.'), { status: 423 });
+    }
+
+    // Resolve site
+    const sites = await bridge.getSitesByNumber(siteNo);
+    if (sites.length !== 1) throw Object.assign(new Error('Site is no longer uniquely resolvable.'), { status: 409 });
+    const site = sites[0];
+
+    // Consume token before first write
+    if (!resolution.consumeConfirmation(confirmToken, siteNo, operator.id)) {
+        throw Object.assign(new Error('The site confirmation has run out. Confirm the site again.'), { status: 409 });
+    }
+
+    const confirmWindowMs = config.kitchenSwitch?.confirmWindowMs ?? 120000;
+    const writeGapMs = config.kitchenSwitch?.writeGapMs ?? 500;
+    const tuyaContract = registry.capabilitiesContractFor('tuya');
+    const confirmPollMs = config.control.classes.tuya?.confirmPollMs ?? 3000;
+
+    const actionId = randomUUID();
+    const circuitResults = [];
+    const holdIds = [];
+
+    // The switch value: true for on/keep, false for off
+    const switchValue = direction !== 'off';
+
+    for (let i = 0; i < circuits.length; i++) {
+        const { deviceId, endMs } = circuits[i];
+        if (i > 0) await new Promise(r => setTimeout(r, writeGapMs));
+
+        const device = site.devices.find(d => d.deviceId === deviceId);
+        if (!device) {
+            circuitResults.push({ deviceId, outcome: 'not-found' });
+            continue;
+        }
+        if (!device.online) {
+            circuitResults.push({ deviceId, outcome: 'offline' });
+            continue;
+        }
+
+        // Validate (includes refrigeration guard: refrigeration devices are rejected by validateCommand)
+        const check = registry.validateCommand(device, 'switch', switchValue);
+        if (!check.ok) {
+            circuitResults.push({ deviceId, outcome: 'guarded', reason: check.reason });
+            continue;
+        }
+
+        // Dispatch write to SERVER_SCOPE (IoT Command Gate path)
+        let dispatchOk = false;
+        try {
+            await tb.writeServerScopeAttribute(device, check.attribute, check.value);
+            dispatchOk = true;
+        } catch (err) {
+            circuitResults.push({ deviceId, outcome: 'not-confirmed', error: err.message });
+            continue;
+        }
+
+        await audit.logAction({
+            actionType: `kitchen-switch-${direction}`,
+            operator,
+            siteNo: site.siteNo,
+            siteName: site.siteName,
+            deviceId,
+            detail: `Kitchen ${direction} ${check.attribute}=${check.value}${endMs ? ` until ${new Date(endMs).toISOString()}` : ''}`,
+            outcome: 'in-flight',
+            controlActionId: actionId
+        });
+
+        // Synchronous confirmation poll — re-read device telemetry via bridge
+        let confirmed = false;
+        const deadline = Date.now() + confirmWindowMs;
+        while (Date.now() < deadline) {
+            await new Promise(r => setTimeout(r, confirmPollMs));
+            if (config.dataMode === 'fixture') { confirmed = true; break; }
+            const freshSites = await bridge.getSitesByNumber(siteNo);
+            const freshDevice = freshSites[0]?.devices.find(d => d.deviceId === deviceId);
+            if (!freshDevice) break;
+            const confirmVal = confirmingTelemetry(freshDevice, tuyaContract);
+            if (confirmVal === check.value) { confirmed = true; break; }
+        }
+
+        circuitResults.push({ deviceId, outcome: confirmed ? 'confirmed' : 'not-confirmed' });
+
+        // Schedule timed hold for circuits with endMs (the override worker reverts at endMs)
+        if (endMs && endMs > Date.now()) {
+            const holdAction = {
+                actionId,
+                operator,
+                siteNo: site.siteNo,
+                siteName: site.siteName,
+                deviceId,
+                zone: device.zone || null,
+                deviceType: device.deviceType || 'tuya',
+                attribute: check.attribute,
+                value: check.value,
+                revertValue: !check.value,
+                previousValue: !check.value,
+                ticketId: null,     // set after ticket creation
+                hold: {
+                    revertAt: new Date(endMs).toISOString(),
+                    label: `Kitchen ${direction} ${device.zone || deviceId} until ${new Date(endMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+                }
+            };
+            try {
+                const oid = await scheduleOverride(holdAction);
+                holdIds.push({ deviceId, overrideId: oid });
+            } catch (err) {
+                console.error(`[CONTROL] Kitchen hold persist failed for ${deviceId}: ${err.message}`);
+            }
+        }
+    }
+
+    // Determine priority using per-circuit placements
+    const { determinePriority } = await import('./kitchen-switch.js');
+    const placements = circuits.map(c => {
+        const device = site.devices.find(d => d.deviceId === c.deviceId);
+        const result = circuitResults.find(r => r.deviceId === c.deviceId);
+        if (!device?.tuya) return { placement: 'not-connecting' };
+        const v = device.tuya?.verdict;
+        if (v === 'A' || v === 'D') return { placement: 'should-be-on' };
+        const alreadyOn = ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v);
+        const alreadyOff = ['A', 'C', 'D', 'off-unknown'].includes(v);
+        if ((direction === 'on' || direction === 'keep') && alreadyOn) return { placement: 'wrong-way' };
+        if (direction === 'off' && alreadyOff) return { placement: 'wrong-way' };
+        return { placement: 'sendable' };
+    });
+    const priorityResult = determinePriority(placements, riskYes);
+    let priority = priorityResult.level;
+
+    // Decision A: risk-only P2 → escalate to P1 if any circuit did NOT confirm
+    let raisedToP1 = false;
+    if (priorityResult.riskOnly) {
+        const anyFailed = circuitResults.some(r => r.outcome !== 'confirmed');
+        if (anyFailed) {
+            priority = 'P1';
+            raisedToP1 = true;
+        }
+    }
+
+    // Create Zendesk ticket (one per call)
+    let ticket = null;
+    try {
+        const { createKitchenSwitchTicket } = await import('./zendesk.js');
+        const needsContact = !!(whyReason || whyFrequency);
+        ticket = await createKitchenSwitchTicket({
+            operator,
+            siteNo: site.siteNo,
+            siteName: site.siteName,
+            direction,
+            circuits: circuits.map(c => ({
+                ...c,
+                outcome: circuitResults.find(r => r.deviceId === c.deviceId)?.outcome,
+                deviceName: site.devices.find(d => d.deviceId === c.deviceId)?.zone || c.deviceId
+            })),
+            whyReason: whyReason || null,
+            whyFrequency: whyFrequency || null,
+            priority,
+            raisedToP1,
+            riskYes,
+            callerWords: callerWords || null,
+            needsIoTContact: needsContact
+        });
+    } catch (err) {
+        console.error(`[CONTROL] Kitchen switch ticket creation failed: ${err.message}`);
+        raiseAlert('kitchen-switch-ticket-failed', `Zendesk ticket creation failed for kitchen switch on site ${siteNo}: ${err.message}`);
+    }
+
+    // Link ticket ID to holds
+    if (ticket?.id) {
+        try {
+            const { collection: colFn } = await import('./store.js');
+            const col = await colFn('OohOverrides');
+            for (const { deviceId, overrideId } of holdIds) {
+                try {
+                    const doc = await col.get(overrideId);
+                    if (doc) { doc.ticketId = ticket.id; await col.upsert(doc); }
+                } catch (e) {
+                    console.error(`[CONTROL] kitchen ticketId attach failed for ${deviceId}: ${e.message}`);
+                }
+            }
+        } catch (e) {
+            console.error(`[CONTROL] kitchen hold store open failed: ${e.message}`);
+        }
+    }
+
+    recordControlEvent(`kitchen-switch-${direction}`);
+
+    return {
+        ticket,
+        priority,
+        raisedToP1,
+        circuits: circuitResults
+    };
+}

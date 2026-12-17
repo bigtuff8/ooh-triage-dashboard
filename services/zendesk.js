@@ -703,6 +703,100 @@ export async function createBoostTicket({ operator, callerWords, customerContact
 }
 
 /**
+ * OOHDASH-170: Creates a Zendesk ticket for a kitchen switch action.
+ * One ticket per call; priority = 'urgent' (P1) or 'normal' (P2).
+ *
+ * @param {object} opts
+ * @param {object} opts.operator
+ * @param {string|number} opts.siteNo
+ * @param {string} opts.siteName
+ * @param {'on'|'keep'|'off'} opts.direction
+ * @param {Array<{deviceId, deviceName, outcome, endMs?}>} opts.circuits
+ * @param {string|null} opts.whyReason
+ * @param {string|null} opts.whyFrequency
+ * @param {'P1'|'P2'} opts.priority
+ * @param {boolean} opts.raisedToP1 - true when risk-only P2 was escalated due to confirm failure
+ * @param {boolean} opts.riskYes
+ * @param {string|null} opts.callerWords
+ * @param {boolean} opts.needsIoTContact
+ */
+export async function createKitchenSwitchTicket({ operator, siteNo, siteName, direction, circuits, whyReason, whyFrequency, priority, raisedToP1, riskYes, callerWords, needsIoTContact }) {
+    const dirLabel = direction === 'on' ? 'turned on' : direction === 'keep' ? 'kept on' : 'turned off';
+    const nCircuits = circuits.length;
+    const confirmedCircuits = circuits.filter(c => c.outcome === 'confirmed');
+    const faultCircuits = circuits.filter(c => c.outcome === 'not-confirmed' || c.outcome === 'offline');
+
+    const subjectBase = `Kitchen equipment ${dirLabel} — ${confirmedCircuits.length} of ${nCircuits} confirmed`;
+    const subject = priority === 'P1' ? `URGENT: ${subjectBase}` : subjectBase;
+
+    const lines = [];
+
+    // S1: IoT contact note goes first if needed
+    if (needsIoTContact) {
+        lines.push(
+            `Please contact the customer to talk about changing their timetable.` +
+            (whyReason ? ` Reason: ${oneLine(whyReason)}.` : '') +
+            (whyFrequency ? ` Frequency: ${oneLine(whyFrequency)}.` : '')
+        );
+        lines.push('');
+    }
+
+    lines.push(`[TRG] Kitchen switch ${direction.toUpperCase()} from the OOH dashboard.`);
+    lines.push(`Operator: ${oneLine(operator?.name) || 'OOH'} (OOH)`);
+    if (callerWords) lines.push(`Caller's words: "${escFence(oneLine(callerWords))}"`);
+    lines.push(`Outcome: kitchen-switch`);
+    lines.push('');
+    lines.push(`Direction: ${direction}`);
+    lines.push(`Circuits (${nCircuits}):`);
+    for (const c of circuits) {
+        const outcome = c.outcome === 'confirmed' ? 'confirmed'
+            : c.outcome === 'not-confirmed' ? 'NOT confirmed'
+            : c.outcome === 'offline' ? 'not connecting'
+            : c.outcome === 'guarded' ? 'guarded (not sent)'
+            : (c.outcome || 'unknown');
+        const endNote = c.endMs ? ` until ${new Date(c.endMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '';
+        lines.push(`  ${c.deviceName || c.deviceId}: ${outcome}${endNote}`);
+    }
+
+    lines.push('');
+    if (priority === 'P1') {
+        if (raisedToP1) {
+            lines.push(
+                `Urgent: customer said there is a risk to trade and ${faultCircuits.map(c => c.deviceName || c.deviceId).join(', ')} did not come on.`
+            );
+        } else {
+            lines.push('Urgent: kitchen fault detected (timetable gap or wrong-way state).');
+        }
+        // S1 script: "You don't need to call us back; they'll pick it up as soon as they can."
+        lines.push("You don't need to call us back; they'll pick it up as soon as they can.");
+    } else if (riskYes) {
+        lines.push('Customer noted a risk to trade; all circuits confirmed — normal P2.');
+    }
+
+    const p1Reason = priority === 'P1'
+        ? (raisedToP1
+            ? `Customer said there is a risk to trade; ${faultCircuits.map(c => c.deviceName || c.deviceId).join(', ')} did not come on`
+            : 'Kitchen fault: timetable gap or wrong-way state')
+        : null;
+
+    const body = lines.join('\n');
+
+    return createOutcomeTicket({
+        operator,
+        siteNo: String(siteNo),
+        siteName,
+        subject,
+        summary: subject,
+        transcript: [{ time: hhmm(new Date().toISOString()), text: body }],
+        callerWords: callerWords || null,
+        outcomeType: 'kitchen-switch',
+        priority: priority === 'P1' ? 'urgent' : 'normal',
+        p1Reason,
+        p1Automatic: false
+    });
+}
+
+/**
  * Adds a revert-outcome internal note to a boost ticket.
  * result: 'reverted' | 'already-auto' | 'superseded' | 'same-direction-skip' | 'revert-failed' | 'd2-late-revert'
  */

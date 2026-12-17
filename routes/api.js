@@ -448,6 +448,25 @@ router.post('/boiler-boost', wrap(async (req, res) => {
     res.json({ action, confirmToken: refreshed.token });
 }));
 
+/* ---------------- OOHDASH-170: kitchen bulk switch ---------------- */
+
+router.post('/kitchen-switch', wrap(async (req, res) => {
+    const op = req.session.operator;
+    const { siteNo, confirmToken, direction, circuits, whyReason, whyFrequency, riskYes, callerWords } = req.body;
+    const result = await control.dispatchKitchenSwitch({
+        operator: op,
+        confirmToken,
+        siteNo,
+        direction,
+        circuits: Array.isArray(circuits) ? circuits : [],
+        whyReason: whyReason || null,
+        whyFrequency: whyFrequency || null,
+        riskYes: !!riskYes,
+        callerWords: callerWords || null
+    });
+    res.json(result);
+}));
+
 /* OOHDASH-144 §5 — put back to normal early (any signed-in OOH role, same gate as boiler-boost). */
 router.post('/sites/:siteNo/booster-holds/:id/cancel', wrap(async (req, res) => {
     const op = req.session.operator;
