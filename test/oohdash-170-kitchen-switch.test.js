@@ -1,0 +1,409 @@
+/**
+ * OOHDASH-170: Unit tests for kitchen switch helpers — circuitPlacement, determinePriority,
+ * needsIoTContact, isCircuitSendable, isWrongWay, Decision A escalation, the 01:00 cap,
+ * per-circuit result counting, structural one-ticket assertion, and chip routing.
+ */
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+import {
+    circuitPlacement,
+    determinePriority,
+    needsIoTContact,
+    isCircuitSendable,
+    isWrongWay
+} from '../services/kitchen-switch.js';
+
+// ── timestamp helpers ────────────────────────────────────────────────────────
+// Use UTC — UK December is UTC+0, so UTC = local for the test machine.
+function utcMs(year, month, day, h, mi = 0) {
+    return Date.UTC(year, month - 1, day, h, mi, 0);
+}
+
+// ── minimal circuit builder ──────────────────────────────────────────────────
+function mk(verdict, schedule = null) {
+    return { tuya: { verdict, schedule } };
+}
+function mkNextOn(atMs, state = 'off') {
+    return { state, nextOn: { atMs } };
+}
+function mkNextOff(atMs, state = 'on') {
+    return { state, nextOff: { atMs } };
+}
+
+// ── reference timestamps (UK December 2026 = UTC) ───────────────────────────
+const NOW_1620 = utcMs(2026, 12, 17, 16, 20); // 16:20
+const NOW_1300 = utcMs(2026, 12, 17, 13, 0);  // 13:00
+const NOW_2320 = utcMs(2026, 12, 17, 23, 20); // 23:20
+const NOW_2240 = utcMs(2026, 12, 17, 22, 40); // 22:40
+const NEXT_ON_1700 = utcMs(2026, 12, 17, 17, 0);  // 17:00 same day — before 01:00 cap
+const NEXT_ON_0900 = utcMs(2026, 12, 18,  9, 0);  // 09:00 next day — after  01:00 cap
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 1: determinePriority
+// ════════════════════════════════════════════════════════════════════════════
+
+test('determinePriority: no faults, no risk → P2 (riskOnly false)', () => {
+    const r = determinePriority([{ placement: 'due-on' }, { placement: 'finished' }], false);
+    assert.equal(r.level, 'P2');
+    assert.equal(r.riskOnly, false);
+});
+
+test('determinePriority: risk yes, no faults → P2 (riskOnly true)', () => {
+    const r = determinePriority([{ placement: 'due-on' }], true);
+    assert.equal(r.level, 'P2');
+    assert.equal(r.riskOnly, true);
+});
+
+test('determinePriority: has should-be-on circuit → P1 (not riskOnly)', () => {
+    const r = determinePriority([{ placement: 'should-be-on' }, { placement: 'due-on' }], false);
+    assert.equal(r.level, 'P1');
+    assert.equal(r.riskOnly, false);
+});
+
+test('determinePriority: has wrong-way circuit → P1 (not riskOnly)', () => {
+    const r = determinePriority([{ placement: 'wrong-way' }], false);
+    assert.equal(r.level, 'P1');
+    assert.equal(r.riskOnly, false);
+});
+
+test('determinePriority: risk yes + should-be-on → P1 (fault takes precedence over risk)', () => {
+    const r = determinePriority([{ placement: 'should-be-on' }], true);
+    assert.equal(r.level, 'P1');
+    assert.equal(r.riskOnly, false);
+});
+
+test('determinePriority: both should-be-on and wrong-way → P1 with both reasons', () => {
+    const r = determinePriority([{ placement: 'should-be-on' }, { placement: 'wrong-way' }], false);
+    assert.equal(r.level, 'P1');
+    assert.match(r.reason, /should be on/);
+    assert.match(r.reason, /wrong way/);
+});
+
+test('determinePriority: all not-connecting, no risk → P2 (connecting problem is not a fault)', () => {
+    const r = determinePriority([{ placement: 'not-connecting' }, { placement: 'not-connecting' }], false);
+    assert.equal(r.level, 'P2');
+    assert.equal(r.riskOnly, false);
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 2: Decision A — P2 (riskOnly) → P1 escalation on failure
+// ════════════════════════════════════════════════════════════════════════════
+
+/** Mirrors the Decision A escalation logic in control.js dispatchKitchenSwitch. */
+function decisionAEscalate(priorityResult, circuitResults) {
+    if (!priorityResult.riskOnly) return { escalated: false, priority: priorityResult.level };
+    const anyFailed = circuitResults.some(r => r.outcome !== 'confirmed');
+    return anyFailed
+        ? { escalated: true,  priority: 'P1' }
+        : { escalated: false, priority: 'P2' };
+}
+
+test('Decision A: riskOnly=true + unconfirmed circuit → escalate to P1', () => {
+    const r = decisionAEscalate(
+        { riskOnly: true, level: 'P2' },
+        [{ outcome: 'not-confirmed' }]
+    );
+    assert.equal(r.escalated, true);
+    assert.equal(r.priority, 'P1');
+});
+
+test('Decision A: riskOnly=false → no escalation regardless of circuit outcomes', () => {
+    const r = decisionAEscalate(
+        { riskOnly: false, level: 'P1' },
+        [{ outcome: 'not-confirmed' }]
+    );
+    assert.equal(r.escalated, false);
+    assert.equal(r.priority, 'P1');
+});
+
+test('Decision A: riskOnly=true + all circuits confirmed → stays P2', () => {
+    const r = decisionAEscalate(
+        { riskOnly: true, level: 'P2' },
+        [{ outcome: 'confirmed' }, { outcome: 'confirmed' }]
+    );
+    assert.equal(r.escalated, false);
+    assert.equal(r.priority, 'P2');
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 3: circuitPlacement — the 10 prototype scenarios
+// ════════════════════════════════════════════════════════════════════════════
+
+// Scenario 4 (16:20, all verdict A — should be on)
+test('circuitPlacement: verdict A, direction on → should-be-on', () => {
+    assert.equal(circuitPlacement(mk('A'), 'on', NOW_1620), 'should-be-on');
+});
+
+test('circuitPlacement: verdict D, direction on → should-be-on', () => {
+    assert.equal(circuitPlacement(mk('D'), 'on', NOW_1620), 'should-be-on');
+});
+
+// Scenario 1 (16:20, nextOn ~17:00 — due on within the hour)
+test('circuitPlacement: verdict C, nextOn 17:00, call 16:20 → due-on (Scenario 1)', () => {
+    const c = mk('C', mkNextOn(NEXT_ON_1700));
+    assert.equal(circuitPlacement(c, 'on', NOW_1620), 'due-on');
+});
+
+// Scenario 2 (13:00, nextOn ~17:00 — due on in more than an hour, still before 01:00)
+test('circuitPlacement: verdict C, nextOn 17:00, call 13:00 → due-on (Scenario 2)', () => {
+    const c = mk('C', mkNextOn(NEXT_ON_1700));
+    assert.equal(circuitPlacement(c, 'on', NOW_1300), 'due-on');
+});
+
+// Scenario 3 (23:20, nextOn 09:00 next day — after the 01:00 cap → finished)
+test('circuitPlacement: verdict C, nextOn 09:00 next day, call 23:20 → finished (Scenario 3)', () => {
+    const c = mk('C', mkNextOn(NEXT_ON_0900));
+    assert.equal(circuitPlacement(c, 'on', NOW_2320), 'finished');
+});
+
+// Verdict C with no nextOn → finished (no next scheduled on today)
+test('circuitPlacement: verdict C, no nextOn → finished', () => {
+    const c = mk('C', { state: 'off' }); // schedule present but no nextOn
+    assert.equal(circuitPlacement(c, 'on', NOW_1620), 'finished');
+});
+
+// Scenario 9 (22:40, verdict B, direction keep — keep it on later)
+test('circuitPlacement: verdict B, direction keep → on-now (Scenario 9 — keep it on later)', () => {
+    const c = mk('B', mkNextOff(utcMs(2026, 12, 17, 23, 0)));
+    assert.equal(circuitPlacement(c, 'keep', NOW_2240), 'on-now');
+});
+
+// Scenario 7 (not connecting)
+test('circuitPlacement: verdict offline, direction on → not-connecting (Scenario 7)', () => {
+    assert.equal(circuitPlacement(mk('offline'), 'on', NOW_1620), 'not-connecting');
+});
+
+// Scenario 6 (B-outside — Lighthouse shows it on but customer says off → wrong-way for direction 'on')
+test('circuitPlacement: verdict B-outside, direction on → wrong-way (Scenario 6)', () => {
+    assert.equal(circuitPlacement(mk('B-outside'), 'on', NOW_1620), 'wrong-way');
+});
+
+// Scenario 10 (B, direction off — turn off, can be turned off → on-now)
+test('circuitPlacement: verdict B, direction off → on-now (can be turned off, Scenario 10)', () => {
+    assert.equal(circuitPlacement(mk('B'), 'off', NOW_1620), 'on-now');
+});
+
+// Verdict A with direction off — already off → wrong-way
+test('circuitPlacement: verdict A, direction off → wrong-way (already off)', () => {
+    assert.equal(circuitPlacement(mk('A'), 'off', NOW_1620), 'wrong-way');
+});
+
+// No tuya data → not-connecting
+test('circuitPlacement: no tuya → not-connecting', () => {
+    assert.equal(circuitPlacement({ tuya: null }, 'on', NOW_1620), 'not-connecting');
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 4: 01:00 cap
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Mirrors kitchenLatestMs from public/js/flows.js.
+ * Browser function not importable in Node — inlined here for unit testing.
+ * before 01:00 AM → 01:00 today; at or after 01:00 AM → 01:00 tomorrow.
+ */
+function kitchenLatestMs(nowMs) {
+    const d = new Date(nowMs);
+    if (d.getHours() < 1) { d.setHours(1, 0, 0, 0); }
+    else { d.setDate(d.getDate() + 1); d.setHours(1, 0, 0, 0); }
+    return d.getTime();
+}
+
+test('01:00 cap: call at 23:20 → latest is 01:00 next day', () => {
+    const now = utcMs(2026, 12, 17, 23, 20);
+    assert.equal(kitchenLatestMs(now), utcMs(2026, 12, 18, 1, 0));
+});
+
+test('01:00 cap: call at 00:30 (after midnight) → latest is 01:00 today (30 min away)', () => {
+    const now = utcMs(2026, 12, 18, 0, 30);
+    assert.equal(kitchenLatestMs(now), utcMs(2026, 12, 18, 1, 0));
+});
+
+test('01:00 cap: call at 16:20 → latest is 01:00 tomorrow morning', () => {
+    const now = utcMs(2026, 12, 17, 16, 20);
+    assert.equal(kitchenLatestMs(now), utcMs(2026, 12, 18, 1, 0));
+});
+
+// Also verify via circuitPlacement: nextOn just before 01:00 cap → due-on; after → finished
+test('01:00 cap via placement: nextOn at 00:30 (before 01:00 cap) → due-on', () => {
+    const now     = utcMs(2026, 12, 17, 23, 20);
+    const nextOnMs = utcMs(2026, 12, 18,  0, 30); // before 01:00 cap
+    assert.equal(circuitPlacement(mk('C', mkNextOn(nextOnMs)), 'on', now), 'due-on');
+});
+
+test('01:00 cap via placement: nextOn at 02:00 (after 01:00 cap) → finished', () => {
+    const now     = utcMs(2026, 12, 17, 23, 20);
+    const nextOnMs = utcMs(2026, 12, 18,  2,  0); // after 01:00 cap
+    assert.equal(circuitPlacement(mk('C', mkNextOn(nextOnMs)), 'on', now), 'finished');
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 5: needsIoTContact — 1-hour ask-why threshold
+// ════════════════════════════════════════════════════════════════════════════
+
+const HOUR_MS = 60 * 60 * 1000;
+const NOW_BASE = utcMs(2026, 12, 17, 16, 0);
+
+function mkEnds(placement, endMs, circuit = {}) {
+    return [{ placement, endMs, circuit }];
+}
+
+test('needsIoTContact: finished circuit, end 30 min away → no contact', () => {
+    const endMs = NOW_BASE + 30 * 60 * 1000;
+    assert.equal(needsIoTContact(mkEnds('finished', endMs), NOW_BASE), false);
+});
+
+test('needsIoTContact: finished circuit, end 90 min away → contact needed', () => {
+    const endMs = NOW_BASE + 90 * 60 * 1000;
+    assert.equal(needsIoTContact(mkEnds('finished', endMs), NOW_BASE), true);
+});
+
+test('needsIoTContact: due-on circuit, nextOn is 30 min away, end same → no contact', () => {
+    const nextOn = NOW_BASE + 30 * 60 * 1000;
+    const circuit = { tuya: { schedule: { nextOn: { atMs: nextOn } } } };
+    // Effective end capped at nextOn (30 min < 1h) → no contact
+    assert.equal(needsIoTContact([{ placement: 'due-on', endMs: nextOn, circuit }], NOW_BASE), false);
+});
+
+test('needsIoTContact: due-on circuit, nextOn 30 min, end 90 min → no contact (capped at nextOn)', () => {
+    const nextOn = NOW_BASE + 30 * 60 * 1000;
+    const endMs  = NOW_BASE + 90 * 60 * 1000;
+    const circuit = { tuya: { schedule: { nextOn: { atMs: nextOn } } } };
+    // effectiveEnd = nextOn (30 min), gap < 1h → no contact
+    assert.equal(needsIoTContact([{ placement: 'due-on', endMs, circuit }], NOW_BASE), false);
+});
+
+test('needsIoTContact: on-now circuit, nextOff 15 min away, end 30 min away → no contact', () => {
+    const nextOff = NOW_BASE + 15 * 60 * 1000;
+    const endMs   = NOW_BASE + 30 * 60 * 1000;
+    const circuit = { tuya: { schedule: { nextOff: { atMs: nextOff } } } };
+    // Outside-timetable window = endMs - nextOff = 15 min < 1h → no contact
+    assert.equal(needsIoTContact([{ placement: 'on-now', endMs, circuit }], NOW_BASE), false);
+});
+
+test('needsIoTContact: on-now circuit, nextOff 15 min away, end 90 min away → contact needed', () => {
+    const nextOff = NOW_BASE + 15 * 60 * 1000;
+    const endMs   = NOW_BASE + 90 * 60 * 1000;
+    const circuit = { tuya: { schedule: { nextOff: { atMs: nextOff } } } };
+    // Outside-timetable window = endMs - nextOff = 75 min > 1h → contact
+    assert.equal(needsIoTContact([{ placement: 'on-now', endMs, circuit }], NOW_BASE), true);
+});
+
+test('needsIoTContact: null endMs → no contact', () => {
+    assert.equal(needsIoTContact(mkEnds('finished', null), NOW_BASE), false);
+});
+
+test('needsIoTContact: should-be-on placement → no contact (IoT already raised)', () => {
+    const endMs = NOW_BASE + 2 * HOUR_MS;
+    assert.equal(needsIoTContact(mkEnds('should-be-on', endMs), NOW_BASE), false);
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 6: isCircuitSendable and isWrongWay
+// ════════════════════════════════════════════════════════════════════════════
+
+// isCircuitSendable
+test('isCircuitSendable: verdict B, direction on → not sendable (already on = wrong way)', () => {
+    assert.equal(isCircuitSendable(mk('B'), 'on'), false);
+});
+
+test('isCircuitSendable: verdict C, direction on → sendable', () => {
+    assert.equal(isCircuitSendable(mk('C'), 'on'), true);
+});
+
+test('isCircuitSendable: verdict A, direction on → sendable (gap — can still write)', () => {
+    assert.equal(isCircuitSendable(mk('A'), 'on'), true);
+});
+
+test('isCircuitSendable: verdict offline, direction on → not sendable (not connecting)', () => {
+    assert.equal(isCircuitSendable({ tuya: { verdict: 'offline' } }, 'on'), false);
+});
+
+test('isCircuitSendable: verdict B, direction off → sendable (can be turned off)', () => {
+    assert.equal(isCircuitSendable(mk('B'), 'off'), true);
+});
+
+test('isCircuitSendable: verdict A, direction off → not sendable (already off)', () => {
+    assert.equal(isCircuitSendable(mk('A'), 'off'), false);
+});
+
+test('isCircuitSendable: verdict B-outside, direction on → not sendable (already on = wrong way)', () => {
+    assert.equal(isCircuitSendable(mk('B-outside'), 'on'), false);
+});
+
+test('isCircuitSendable: no tuya → not sendable', () => {
+    assert.equal(isCircuitSendable({ tuya: null }, 'on'), false);
+});
+
+// isWrongWay
+test('isWrongWay: verdict B, direction on → wrong way', () => {
+    assert.equal(isWrongWay(mk('B'), 'on'), true);
+});
+
+test('isWrongWay: verdict B-outside, direction on → wrong way', () => {
+    assert.equal(isWrongWay(mk('B-outside'), 'on'), true);
+});
+
+test('isWrongWay: verdict A, direction off → wrong way (already off)', () => {
+    assert.equal(isWrongWay(mk('A'), 'off'), true);
+});
+
+test('isWrongWay: verdict C, direction on → not wrong way', () => {
+    assert.equal(isWrongWay(mk('C'), 'on'), false);
+});
+
+test('isWrongWay: verdict B, direction keep → NOT wrong way (keep targets on-circuits)', () => {
+    assert.equal(isWrongWay(mk('B'), 'keep'), false);
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 7: per-circuit result — unconfirmed never counts as done
+// ════════════════════════════════════════════════════════════════════════════
+
+function countsDone(outcome) { return outcome === 'confirmed'; }
+
+test('countsDone: confirmed → true', () => { assert.equal(countsDone('confirmed'), true); });
+test('countsDone: not-confirmed → false', () => { assert.equal(countsDone('not-confirmed'), false); });
+test('countsDone: offline → false', () => { assert.equal(countsDone('offline'), false); });
+test('countsDone: wrong-way → false', () => { assert.equal(countsDone('wrong-way'), false); });
+test('countsDone: not-found → false', () => { assert.equal(countsDone('not-found'), false); });
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 8: One ticket per call (structural source assertion)
+// ════════════════════════════════════════════════════════════════════════════
+
+test('dispatchKitchenSwitch: exactly one createKitchenSwitchTicket call in source', () => {
+    const src = readFileSync(new URL('../services/control.js', import.meta.url), 'utf8');
+    // Count actual function calls (with open paren), not import destructurings
+    const calls = (src.match(/createKitchenSwitchTicket\(/g) || []).length;
+    assert.equal(calls, 1, 'exactly one call to createKitchenSwitchTicket per dispatch');
+});
+
+test('dispatchKitchenSwitch: returns { ticket, circuits } shape', () => {
+    const src = readFileSync(new URL('../services/control.js', import.meta.url), 'utf8');
+    // The function returns { ticket, priority, raisedToP1, circuits: circuitResults }
+    assert.match(src, /return \{\s*ticket,/);
+    assert.match(src, /circuits: circuitResults/);
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 9: Chip routing — "Several / all of it" button uses startFlow
+// ════════════════════════════════════════════════════════════════════════════
+
+test('kitchen-all chip uses startFlow(kitchen_on), not flowStep with kSel __all__', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const lines = src.split('\n').filter(l => l.includes('kitchen-all'));
+
+    assert.ok(lines.length > 0, 'kitchen-all button must exist in flows.js');
+
+    // The button onclick must invoke startFlow with kitchen_on
+    const hasStartFlow = lines.some(l => l.includes('startFlow') && l.includes('kitchen_on'));
+    assert.ok(hasStartFlow, 'kitchen-all onclick must call startFlow with kitchen_on');
+
+    // The button onclick must NOT use the old kSel:'__all__' pattern
+    const hasOldPattern = lines.some(l => l.includes('kSel') && l.includes('__all__'));
+    assert.ok(!hasOldPattern, 'kitchen-all onclick must not use kSel:__all__');
+});

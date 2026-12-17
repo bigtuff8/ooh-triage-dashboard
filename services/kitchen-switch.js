@@ -27,10 +27,14 @@ export function isCircuitSendable(circuit, direction) {
     if (!circuit.tuya) return false;
     const v = circuit.tuya.verdict;
     if (v === 'offline' || v === 'fallback') return false;
-    if (direction === 'on' || direction === 'keep') {
+    if (direction === 'on') {
         // wrong-way for turn-on = already on
         const alreadyOn = ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v);
         return !alreadyOn;
+    }
+    if (direction === 'keep') {
+        // 'keep on' targets circuits that are currently on — only on-circuits are sendable
+        return ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v);
     }
     if (direction === 'off') {
         // wrong-way for turn-off = already off
@@ -51,10 +55,16 @@ export function isCircuitSendable(circuit, direction) {
 export function isWrongWay(circuit, direction) {
     if (!circuit.tuya) return false;
     const v = circuit.tuya.verdict;
-    if (direction === 'on' || direction === 'keep') {
+    if (direction === 'on') {
+        // wrong-way for turn-on = already on
         return ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v);
     }
+    if (direction === 'keep') {
+        // 'keep on' targets circuits that are already on — being on is NOT wrong-way for 'keep'
+        return false;
+    }
     if (direction === 'off') {
+        // wrong-way for turn-off = already off
         return ['A', 'C', 'D', 'off-unknown'].includes(v);
     }
     return false;
@@ -98,7 +108,9 @@ export function circuitPlacement(circuit, direction, nowMs) {
             return 'finished';
         }
         if (v === 'off-unknown') return 'can-tell'; // no timetable info (decision B: treat as finished)
-        // B, B-unscheduled, B-outside, E → already on = wrong-way (caught above)
+        // For 'keep' direction: B, B-unscheduled, B-outside, E → currently on, can be kept on later
+        if (direction === 'keep' && ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v)) return 'on-now';
+        // For 'on' direction: B, B-unscheduled, B-outside, E → already on = wrong-way (caught above)
     }
 
     if (direction === 'off') {
