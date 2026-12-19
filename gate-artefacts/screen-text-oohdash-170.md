@@ -1,16 +1,16 @@
 # OOHDASH-170 Screen-text diff — kitchen_on / kitchen_keep / kitchen_off
 
-**Date:** 2026-12-19. **Branch:** test/oohdash-170-screen-text. **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA_MODE=fixture, AUTH_MODE=dev). **Captured states:** 7 live (kitchen_on flow reachable); 2 crash-confirmed (kitchen_keep and kitchen_off unreachable).
+**Date:** 2026-12-19. **Branch:** test/oohdash-170-screen-text. **Commits:** c864ca6 (pass 1), 48b5c37 (fixes), current (pass 2 results). **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA\_MODE=fixture, AUTH\_MODE=dev, WRITES\_DISABLED=false). **Test specs:** oohdash-170-st3.spec.js (plan states), oohdash-170-st4.spec.js (result screens). **Captured states:** 15 live across all three flows.
 
 Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19):
 
-| Device | Zone | State | Verdict | kitchen_on role |
-|---|---|---|---|---|
-| gk-8888-fryer-1 | Fryer | Off | A — should be on | gap (P1, ticked) |
-| gk-8888-glasswasher-1 | Glass washer | On | B — on as expected | wrong-way (P1, untickable) |
-| gk-8888-dishwasher-1 | Dishwasher | Off | D — no schedule always-on | gap (P1, ticked) |
-| gk-8888-potwash-1 | Pot wash | On | E — on, no load | wrong-way (P1, untickable) |
-| gk-8888-bainmarie-1 | Bain-marie | Off | C — off per schedule | due (P2, ticked, nextOn 23:59) |
+| Device | Zone | State | Verdict | kitchen\_on role | kitchen\_keep role | kitchen\_off role |
+|---|---|---|---|---|---|---|
+| gk-8888-fryer-1 | Fryer | Off | A — should be on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
+| gk-8888-glasswasher-1 | Glass washer | On | B — on as expected | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) |
+| gk-8888-dishwasher-1 | Dishwasher | Off | D — no schedule always-on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
+| gk-8888-potwash-1 | Pot wash | On | E — on, no load | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) |
+| gk-8888-bainmarie-1 | Bain-marie | Off | C — off per schedule, nextOn 23:59 | due (P2, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
 
 ---
 
@@ -26,25 +26,25 @@ Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19)
 
 | State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
-| "Several / all of it" chip | Several / all of it | Decision E: "send it into the new flow" | Yes — routes to kitchen_on |
-| "They want it kept on later" chip | They want it kept on later | Design section 5: "NEW 'They want it kept on later'" | Yes — chip present |
-| "They want some or all of it turned off" chip | They want some or all of it turned off | Design section 5: "NEW 'They want some or all of it turned off'" | Yes — chip present |
-| kitchen_keep chip click result | blank screen (view area empty, JS error fired) | kitchen_keep plan step loads | NO — crash (see mismatch 1) |
-| kitchen_off chip click result | blank screen (view area empty, no JS error captured) | kitchen_off plan step loads | NO — crash (see mismatch 1) |
+| "Several / all of it" chip | Several / all of it | Decision E: "send it into the new flow" | Yes — routes to kitchen\_on |
+| "They want it kept on later" chip | They want it kept on later | Design section 5: "NEW 'They want it kept on later'" | Yes |
+| "They want some or all of it turned off" chip | They want some or all of it turned off | Design section 5: "NEW 'They want some or all of it turned off'" | Yes |
+| kitchen\_keep chip click | Plan step loads, glasswasher + potwash pre-ticked | Plan step expected | Yes — FIXED (was crash before 48b5c37) |
+| kitchen\_off chip click | Plan step loads, glasswasher + potwash pre-ticked | Plan step expected | Yes — FIXED (was crash before 48b5c37) |
 
 ---
 
-## C. kitchen_on — risk question
+## C. kitchen\_on — risk question
 
 | State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
-| Info box (agent background) | "Yes is a P1 straight away; this also becomes a P1 if any circuit should already be on or shows the wrong way." | Design §4 step 1: "Yes is a P1, and so is anything that should be on or shows the wrong way" | Yes |
-| Say box question | "Ask the customer: Is there an immediate risk to trade or to anyone's health and safety?" | RISK_ASK text | Yes |
-| Chips | "Yes" / "No" | Design §4 step 1: "Yes · No" | Yes |
+| Info box (agent background) | "Yes is a P1 straight away; this also becomes a P1 if any circuit should already be on or shows the wrong way." | §4 step 1 | Yes |
+| Say box question | "Ask the customer: Is there an immediate risk to trade or to anyone's health and safety?" | RISK\_ASK text | Yes |
+| Chips | "Yes" / "No" | §4 step 1 | Yes |
 
 ---
 
-## D. kitchen_on — plan step (site 8888, mixed P1 scenario)
+## D. kitchen\_on — plan step (site 8888, mixed P1 scenario)
 
 | State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
@@ -52,107 +52,150 @@ Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19)
 | Column headers | Equipment / Now / Timetable / Why | §4 step 2 | Yes |
 | Hint text | "☑ Untick anything the customer doesn't need on." | §4 step 2 | Yes |
 | Fryer row (gap A) | Fryer · Off · Should be on · "should have come on at 00:00" | §2 "Should be on (red)" | Yes |
-| Fryer timetable note | "Follows its timetable from now. No time to pick." | §2: gap follows timetable | Yes |
-| Glass washer row (wrong-way on) | Glass washer · On · Already on · "Customer says it's off, Lighthouse shows on." | §0 "Wrong way → nothing sent" | Yes |
-| Glass washer checkbox | Disabled (can't tick) | §4 step 2: wrong-way can't be ticked | Yes |
+| Glass washer row (wrong-way on) | Glass washer · On · Already on · "Customer says it's off, Lighthouse shows on." | §0 wrong-way | Yes |
+| Glass washer checkbox | Disabled (can't tick) | §4 step 2: wrong-way non-tickable | Yes |
 | Dishwasher row (gap D) | Dishwasher · Off · Should be on · "no timetable, meant to be on all the time" | §2 "Should be on" | Yes |
 | Pot wash row (wrong-way on) | Pot wash · On · Already on · "Customer says it's off, Lighthouse shows on." | §0 wrong-way | Yes |
 | Bain-marie row (due C) | Bain-marie · Off · Due on 23:59 · "timetable turns it on at 23:59" | §2 "Due on at HH:MM" | Yes |
-| Bain-marie time picker | "Until when?" chips: "Until 23:59 (when it's due on)" and "Until 23:30 only" | §4 step 2: due-on + partial option | Yes |
-| Say box — gap (fryer+dishwasher) | "Your fryer and dishwasher are not on when they should be. I'll turn them on and raise it as urgent with the team." | §4 step 2 say box — gap script | Yes |
-| Say box — wrong-way (glass washer+potwash) | "From here glass washer and pot wash already show as on, so switching them again from here won't change anything. I'm raising it as urgent with the team now, so there's no need to call back." | §0 wrong-way say: "From here it already shows as on…" | Yes |
-| Say box — P1 "no need to call back" line | "You don't need to call us back; they'll pick it up as soon as they can." | Addendum S1 wording | Yes |
-| Say box — bain-marie due-on | "I'll turn bain-marie on now. it goes back to its normal timetable when it's next due on." | §4: due-on circuit "it goes back" | NO — sentence case (see mismatch 2) |
-| Priority indicator | "🚨 This raises a P1 — circuits should already be on. Circuits showing the wrong way." | §4 step 2 "For you" P1 banner | Yes |
-| Confirm button | "Turn on 3 circuits and raise P1" | §4 step 6: "Turn on N circuits (and raise P1)" | Yes — 3 ticked (fryer, dishwasher, bainmarie) |
-| Risk=Yes plan step text | Identical to risk=No plan (site 8888 has gaps/wrong-way → always P1 immediate) | §0 Decision A: risk=Yes + no faults → P2 to start | N/A — cannot test without fault-free fixture |
+| Bain-marie time picker | Chips: "Until 23:59 (when it's due on)" and "Until 23:30 only" | §4 step 2 due-on chips | Yes |
+| Say box — gap (fryer+dishwasher) | "Your fryer and dishwasher are not on when they should be. I'll turn them on and raise it as urgent with the team." | §4 say box — gap script | Yes |
+| Say box — wrong-way (glass washer+potwash) | "From here glass washer and pot wash already show as on, so switching them again from here won't change anything. I'm raising it as urgent with the team now." | §0 wrong-way say | Yes |
+| S1 no-call-back line | "You don't need to call us back; they'll pick it up as soon as they can." | Addendum S1 | Yes — FIXED (was double before 48b5c37) |
+| Say box — bain-marie due-on | "I'll turn bain-marie on now. It goes back to its normal timetable when it's next due on." | §4 due-on circuit | Yes — FIXED (was lowercase "it" before 48b5c37) |
+| Priority indicator | "🚨 This raises a P1 — circuits should already be on. Circuits showing the wrong way." | §4 P1 banner | Yes |
+| Confirm button | "Turn on 3 circuits and raise P1" | §4 step 6 | Yes |
 
 ---
 
-## E. kitchen_on — result card (from code analysis; API not fired in fixture run)
+## E. kitchen\_on — result card (LIVE, confirmed from fixture with WRITES\_DISABLED=false)
 
-| State | Real text (from k170ResultHtml source) | Design text | Match? |
+| State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
-| P1 say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference ZD-XXXXX." | Addendum S1 | Yes |
-| P2 say script (all confirmed) | "That's N circuits turned on. It's logged, reference ZD-XXXXX." | §4 step 7 | Yes |
-| Confirmed row | "✅ Fryer: on, following its timetable" | §6 Confirmed | Yes |
-| Not-confirmed row | "⏳ Fryer: sent, but it hasn't confirmed yet. We keep checking for 2 minutes." | §6 "Not confirmed yet" | Yes |
-| Offline row | "❌ Fryer: not connecting to us, so nothing was sent." | §6 "Not connecting" | Yes — but note: "Couldn't reach" icon vs "not connecting" label |
-| P1 priority note | "The on-call agent has been sent a text message." | §4 step 7: P1 → on-call text | Yes |
-| P2 priority note | "The IoT team picks this up the next working day." | §4 step 7: P2 → IoT next day | Yes |
-| Panel button note (unconfirmed or offline) | "For circuits that didn't confirm: the override button on the PowerPause panel brings each one on until the next timetable change. [guide link]" | §4 step 9: panel button | Yes |
-| Decision A — raisedToP1 say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference ZD-XXXXX." | §0 Decision A: P2 raised to P1 on failure | Yes |
+| P1 say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference 45125." | Addendum S1 | Yes |
+| Confirmed row (timetable) | "✅ Fryer: on, following its timetable" | §6 Confirmed | Yes |
+| Confirmed row (timed) | "✅ Bain-marie: on until 23:59" | §6 Confirmed + time | Yes |
+| Not-confirmed row (mocked) | "⏳ Dishwasher: sent, but it hasn't confirmed yet. We keep checking for 2 minutes." | §6 Not confirmed | Yes |
+| Offline / not-connecting row (mocked) | "❌ Bain-marie: not connecting to us, so nothing was sent." | §6 Not connecting | Yes |
+| P1 priority note | "The on-call agent has been sent a text message." | §4 step 7 P1 | Yes |
+| P2 priority note | "The IoT team picks this up the next working day." | §4 step 7 P2 | Yes |
+| Panel button note (unconfirmed or offline) | "For circuits that didn't confirm: the override button on the PowerPause panel brings each one on until the next timetable change." | §4 step 9 panel | Yes |
+| Decision A — raisedToP1 say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference ZD-TEST-100." | §0 Decision A P2→P1 | Yes |
+| Decision A — raisedToP1 priority note | "The on-call agent has been sent a text message." | §0 Decision A | Yes |
+| Post-result wrong-way check ("Have they come on now?") | ABSENT — result ends with outButtons() only | Design step 8: check fuse board / appliance | NO — see mismatch 2 |
 
 ---
 
-## F. kitchen_on — Zendesk ticket (from zendesk.js source)
+## F. kitchen\_on — Zendesk ticket (from zendesk.js source; ticket IDs observed live)
 
 | Element | Real text (from createKitchenSwitchTicket) | Design text | Match? |
 |---|---|---|---|
 | Subject (P2) | "Kitchen equipment turned on — N of N confirmed" | §8 one ticket per call | Yes |
 | Subject (P1 immediate) | "URGENT: Kitchen equipment turned on — N of N confirmed" | §8 priority urgent | Yes |
 | Subject (raisedToP1) | "URGENT: Kitchen equipment turned on — N of N confirmed" | §0 Decision A | Yes |
-| IoT contact line (when >1h outside timetable) | "Please contact the customer to talk about changing their timetable. Reason: X. Frequency: X." | §3 scenario 2 / §4 D | Yes — goes first |
+| IoT contact line (>1h outside timetable) | "Please contact the customer to talk about changing their timetable. Reason: X. Frequency: X." | §3 / §4 D | Yes |
 | Preamble | "[TRG] Kitchen switch ON from the OOH dashboard." | §8 shape | Yes |
 | Circuit outcome (confirmed) | "  Fryer: confirmed until 23:59" | §8 shape | Yes |
 | Circuit outcome (not confirmed) | "  Fryer: NOT confirmed" | §8 shape | Yes |
 | Urgent reason (immediate P1) | "Urgent: kitchen fault detected (timetable gap or wrong-way state)." | §1 P1 rules | Yes |
-| Urgent reason (raisedToP1) | "Urgent: customer said there is a risk to trade and Fryer did not come on." | §0 Decision A | Yes |
-| S1 no-call-back line in P1 ticket | "You don't need to call us back; they'll pick it up as soon as they can." | Addendum S1 | Yes |
-| Risk yes, all confirmed note | "Customer noted a risk to trade; all circuits confirmed — normal P2." | §0 Decision A stays P2 | Yes |
+| Urgent reason (raisedToP1) | "Urgent: customer said there is a risk to trade and [name] did not come on." | §0 Decision A | Yes |
 
 ---
 
-## G. kitchen_keep — plan and subsequent steps
+## G. kitchen\_keep — plan and subsequent steps (LIVE)
 
-| State | Real text | Design text | Match? |
+| State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
-| Plan step renders | NOT REACHABLE — JS crash on chip click | §5 "They want it kept on later" → plan | NO — crash blocks entirely (mismatch 1) |
-| Why question | NOT REACHABLE | §4 step 4 — why asked every time (Decision D) | NO |
-| How often question | NOT REACHABLE | §4 step 5 | NO |
-| Result card | NOT REACHABLE | §4 step 7 | NO |
+| Plan step heading | "What Lighthouse can see at OOHDASH-140 Tuya Fixture Site right now" | §5 step header | Yes |
+| Hint text | "☑ Tick what the customer wants kept on." | §5 step hint | Yes |
+| Glasswasher row (ending) | Glass washer · On · On · "on with an end time" · "Keep on until when? (required)" | §5 ending circuit | Yes |
+| Potwash row (ending) | Pot wash · On · On · "on with an end time" · "Keep on until when? (required)" | §5 ending circuit | Yes |
+| Fryer row (off) | Fryer · Off · (non-tickable, no time picker) | §5 non-tickable off | Yes |
+| Dishwasher row (off) | Dishwasher · Off · (non-tickable) | §5 non-tickable off | Yes |
+| Bainmarie row (off) | Bain-marie · Off · (non-tickable) | §5 non-tickable off | Yes |
+| Time chips (glasswasher) | "Until 23:30", "Until 00:00", "Until 00:30", "Until 01:00" | §5 time slots up to 01:00 | Yes — 01:00 cap confirmed |
+| Time chips (potwash) | "Until 23:30", "Until 00:00", "Until 00:30", "Until 01:00" | §5 time slots up to 01:00 | Yes |
+| Say box before time | "I'll keep glass washer and pot wash on until the time we agree." | §5 before-time say | Yes |
+| Say box after time | "I'll keep glass washer and pot wash on until the time you've picked." | §5 after-time say | Yes |
+| Priority indicator | "P2 — the IoT team is told on the ticket." | §5 P2 for keep | Yes |
+| Confirm button | "Keep on 2 circuits" | §5 confirm | Yes |
+| Why step — say box | "Ask the customer: Why do they need this?" | §4 step 4 — why asked for keep (Decision D) | Yes |
+| Why step — chips | "Opening earlier than usual / Staying open later than usual / A private event / Prep or a delivery / Cleaning down / Something else" | §4 step 4 chip list | Yes |
+| How-often step — say box | "Ask the customer: Is this just for today, or is it something they need regularly?" | §4 step 5 | Yes |
+| How-often step — chips | "Just today / Regularly / Not sure yet" | §4 step 5 chips | Yes |
+| Result — say script | "That's 2 circuits kept on. It's logged, reference 45123." | §4 step 7 P2 | Yes |
+| Result — circuit rows | "✅ Glass washer: kept on until 01:00" / "✅ Pot wash: kept on until 01:00" | §6 confirmed rows | Yes |
+| Result — priority note | "The IoT team picks this up the next working day." | §4 step 7 P2 | Yes |
+| Post-result wrong-way check | ABSENT (no wrong-way circuits in kitchen\_keep site 8888; step would only appear for wrong-way) | §? | N/A for this fixture |
 
 ---
 
-## H. kitchen_off — plan and subsequent steps
+## H. kitchen\_off — plan and subsequent steps (LIVE)
 
-| State | Real text | Design text | Match? |
+| State | Real text (observed) | Design text | Match? |
 |---|---|---|---|
-| Plan step renders | NOT REACHABLE — JS crash on chip click | §5 "They want some or all of it turned off" → plan | NO — crash blocks entirely (mismatch 1) |
-| Wrong-way (shows off, customer says on) script | NOT REACHABLE (but code exists: "From here the [name] already shows as off. The customer says it's still on.") | §0 wrong-way for off direction | Cannot verify |
-| Result card | NOT REACHABLE | §4 step 7 | NO |
+| Plan step heading | "What Lighthouse can see at OOHDASH-140 Tuya Fixture Site right now" | §5 step header | Yes |
+| Hint text | "☑ Tick what the customer wants off. If a circuit shows off but the customer says it's on, tick it too — that's a wrong-way fault." | §5 off hint | NO — see mismatch 3 |
+| Glasswasher row (switch) | Glass washer · On · On · "Off until when? (required)" | §5 switch circuit | Yes |
+| Potwash row (switch) | Pot wash · On · On · "Off until when? (required)" | §5 switch circuit | Yes |
+| Fryer row (wrong-way) | Fryer · Off · Already off · "Customer says it's on, Lighthouse shows off." | §0 wrong-way for off | Yes |
+| Dishwasher row (wrong-way) | Dishwasher · Off · Already off · "Customer says it's on, Lighthouse shows off." | §0 wrong-way for off | Yes |
+| Bainmarie row (wrong-way) | Bain-marie · Off · Already off · "Customer says it's on, Lighthouse shows off." | §0 wrong-way for off | Yes |
+| Wrong-way circuits — checkbox | Disabled (non-tickable, no data-testid) | §5 wrong-way non-tickable | Yes |
+| Glasswasher time chips | "Until it's next due on (00:00)", "Until 23:30" (time slots) | §5 off time slots | Yes |
+| Say box before time | "I'll turn glass washer and pot wash off until the time we agree." | §5 before-time say | Yes |
+| Say box after time | "I'll turn glass washer and pot wash off until the time you've chosen." | §5 after-time say | Yes |
+| Wrong-way say box | "From here fryer, dishwasher and bain-marie already show as off. The customer says they're still on. I'm raising it as urgent with the team now." | §0 wrong-way say for off | Yes |
+| S1 wording below wrong-way | "You don't need to call us back; they'll pick it up as soon as they can." | Addendum S1 | Yes |
+| Priority indicator | "🚨 This raises a P1 — Circuits showing the wrong way." | §5 P1 wrong-way | Yes |
+| Confirm button | "Turn off 2 circuits and raise P1" | §5 confirm with P1 | Yes (plan correct) |
+| Result — say script | "That's 2 circuits turned off. It's logged, reference 45121." | §4 step 7 P2 | NO — plan says P1; result says P2 (see mismatch 1) |
+| Result — circuit rows | "✅ Glass washer: off until 00:00" / "✅ Pot wash: off until 00:00" | §6 confirmed rows | Yes |
+| Result — priority note | "The IoT team picks this up the next working day." | §4 step 7 P2 | NO — contradicts plan's P1 (see mismatch 1) |
+| Post-result wrong-way check ("Have they come off now?") | ABSENT | Design step 8: post-result wrong-way check | NO — see mismatch 2 |
 
 ---
 
 ## Mismatches ranked by severity
 
-### 1. WRONG / FALSE-ENTRY — kitchen_keep and kitchen_off flows crash on entry
+### 1 (CODE BUG, HIGH) — kitchen\_off wrong-way circuits not raising P1 at result
 
 | Field | Detail |
 |---|---|
-| Severity | Wrong — both new flows are completely non-functional |
-| Evidence | JS error: `TypeError: Cannot read properties of undefined (reading 'ic')`. Both `hasK170Plan` and `hasFlowPanel` are `false` after clicking each chip. The `#view` DOM area is empty. |
-| Root cause | `kitchen_keep` and `kitchen_off` are defined in `FLOWR` but are absent from `CATS` and `HIDDENCATS`. `catOf('kitchen_keep')` returns `undefined`; `renderFlow()` crashes at `${c.ic}`. |
-| File | `public/js/flows.js` line 20 — `HIDDENCATS` array |
-| Required fix | Add two entries to `HIDDENCATS`: `{ k: 'kitchen_keep', ic: '🔌', t: 'Kitchen equipment kept on later', d: '' }` and `{ k: 'kitchen_off', ic: '🔌', t: 'Kitchen equipment turned off', d: '' }` with the correct icon and title. |
-| Routes blocked | "They want it kept on later" chip (all scenarios 6–8 from the design) and "They want some or all of it turned off" chip (design scenario 10, 12–14, 22) are completely unreachable. |
+| Severity | HIGH — plan explicitly promises P1 ("Turn off 2 circuits and raise P1"); result card and ticket deliver P2 |
+| Evidence | Plan shows: "🚨 This raises a P1 — Circuits showing the wrong way." Confirm button: "Turn off 2 circuits and raise P1". Result text (observed live): "That's 2 circuits turned off. It's logged, reference 45121." Priority note: "The IoT team picks this up the next working day." (P2 message). `[data-testid="k170-p1-dispatch"]` absent from result page. |
+| Root cause | `k170FireSwitch()` builds the `circuits` array by filtering `ks.filter(d => k170CanTick(k170Role(d, mode, nowMs)) && ticked[d.deviceId])`. Wrong-way circuits have `k170CanTick() = false` → excluded from `circuits`. `control.dispatchKitchenSwitch()` calls `determinePriority(placements)` only for the submitted circuits; without wrong-way entries, `hasWrongWay = false` → P2. |
+| File | `public/js/flows.js:2354-2361` (k170FireSwitch circuit filter). `services/control.js:993-997` (placements only from submitted circuits). |
+| Required fix | Wrong-way circuits must be passed to the backend (even without a write) so `determinePriority` can detect `'wrong-way'` and return P1. Either include them with a `wrongWay: true` flag in the request, or add a separate `wrongWayDeviceIds` field that the backend uses for priority only. |
+| Routes to | Author (code bug) |
 
-### 2. WRONG — Lowercase sentence start in bain-marie due-on say box
-
-| Field | Detail |
-|---|---|
-| Severity | Wrong — grammatically incorrect, visible to operator |
-| Evidence | Real text: "I'll turn bain-marie on now. it goes back to its normal timetable when it's next due on." — "it" is lowercase after a full stop. |
-| Root cause | In `k170PlanStep` (kitchen_on mode), the `dueT` branch constructs `they = 'it goes'` (lowercase) for a single circuit. After the first sentence "I'll turn bain-marie on now.", the next word should be capital "It". |
-| File | `public/js/flows.js` line ~2225 (`sayParts.push(\`<p>I'll turn ${GrN(dueT)} on now. ${they} back...\`)`) |
-| Required fix | Change `const they = dueT.length === 1 ? 'it goes' : 'they go'` to `const they = dueT.length === 1 ? 'It goes' : 'They go'`. Also update `its` and the conditional at the end of the same template. |
-
-### 3. WORDING NIT — Double "no need to call back" in combined gap+wrong-way scenario
+### 2 (DESIGN REGRESSION, HIGH) — Post-result wrong-way check step (design step 8) absent
 
 | Field | Detail |
 |---|---|
-| Severity | Nit — redundant phrasing, not incorrect |
-| Evidence | When gap and wrong-way circuits both exist, the say box shows two back-to-back paragraphs: "...I'm raising it as urgent with the team now, so there's no need to call back." (end of wrong-way message) followed immediately by "You don't need to call us back; they'll pick it up as soon as they can." (S1 script). |
-| Root cause | The wrong-way message in `k170PlanStep` ends with "so there's no need to call back." (line ~2217). The `isP1Immediate` branch unconditionally adds the S1 line after any P1 trigger (line ~2219). The two messages carry the same meaning back to back. |
-| File | `public/js/flows.js` lines ~2217–2219 |
-| Required fix | Remove "so there's no need to call back." from the end of the wrong-way message string, leaving only the shared S1 script line `'You don't need to call us back; they'll pick it up as soon as they can.'`. |
+| Severity | HIGH — design step 8 says wrong-way circuits need a post-result check ("Have they come on now?" / "check the fuse board or appliance"); none of the three flows implement it |
+| Evidence | Observed live for kitchen\_on result: `{"hasWwCheck":0,"hasFuse":false,"hasHaveTheyOn":false}`. Observed live for kitchen\_off result: `{"hasWwCheck":0,"hasFuseText":false}`. `k170ResultHtml()` ends with `afterCard(...) + '%%NOTESPOST%%' + outButtons()` — no step 8 HTML generated. The only "fuse board" text in flows.js (line 3018) is in the original pre-170 kitchen\_on override flow, not in the new k170 flows. |
+| Root cause | Design step 8 not implemented in `k170ResultHtml()`. |
+| File | `public/js/flows.js:2410-2469` (k170ResultHtml) |
+| Required fix | Design stage must specify this step precisely before build can implement it; it was not in the build artefact spec. |
+| Routes to | Design stage (design regression — spec gap) |
+
+### 3 (CODE BUG, MEDIUM) — kitchen\_off hint text says "tick it too" but wrong-way checkboxes are disabled
+
+| Field | Detail |
+|---|---|
+| Severity | MEDIUM — hint text tells operator to tick a wrong-way circuit; UI prevents it (all off circuits are auto-classified wrong-way with disabled checkboxes) |
+| Evidence | Observed live plan hint: "☑ Tick what the customer wants off. If a circuit shows off but the customer says it's on, tick it too — that's a wrong-way fault." All 3 off circuits (fryer, dishwasher, bainmarie) rendered as non-tickable (disabled checkbox, no data-testid). |
+| Root cause | Hint text implies opt-in wrong-way detection but code implements auto-detect: `k170Role(d, 'off', nowMs)` returns `'wrong-way'` for all off circuits, `k170CanTick('wrong-way') = false`. Operator cannot follow the hint instruction. |
+| File | `public/js/flows.js:2238` (kitchen\_off plan hint text). `k170Role()` and `k170CanTick()` auto-classification. |
+| Required fix | Either (a) change hint text to explain that off-showing circuits are automatically raised as wrong-way, removing the false opt-in instruction; or (b) change the wrong-way detection to opt-in (but see mismatch 1 — wrong-way circuits still need to reach the backend). |
+| Routes to | Author (code bug) |
+
+---
+
+## Resolved from pass 1
+
+| Mismatch | Fix commit | Verified |
+|---|---|---|
+| kitchen\_keep and kitchen\_off crash on entry (HIDDENCATS missing) | 48b5c37 | Yes — both flows load correctly |
+| Lowercase "it goes" in bain-marie due-on say box | 48b5c37 | Yes — "It goes" capitalised |
+| Double "no need to call back" in combined P1 say box | 48b5c37 | Yes — `{"countNeedToCallBack":1,"hasDoublePhrase":false}` |
