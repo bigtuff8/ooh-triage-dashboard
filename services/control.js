@@ -864,7 +864,7 @@ export async function dispatchBoilerBoost({ operator, confirmToken, siteNo, devi
  * @param {boolean} opts.riskYes - customer said there is a risk to trade
  * @param {string|null} opts.callerWords - verbatim caller quote
  */
-export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, direction, circuits, whyReason, whyFrequency, riskYes, callerWords }) {
+export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, direction, circuits, wrongWay, whyReason, whyFrequency, riskYes, callerWords }) {
     // F004 — confirm check (non-consuming first, then consume before first write)
     if (!resolution.isConfirmed(confirmToken, siteNo, operator.id)) {
         throw Object.assign(new Error('Confirm the site before switching kitchen equipment.'), { status: 409 });
@@ -990,11 +990,26 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
     // Determine priority using per-circuit placements (via tested kitchen-switch helpers)
     const { determinePriority, circuitPlacement, needsIoTContact: iotContactCheck } = await import('./kitchen-switch.js');
     const nowMs = Date.now();
-    const placements = circuits.map(c => {
-        const device = site.devices.find(d => d.deviceId === c.deviceId);
-        if (!device?.tuya) return { placement: 'not-connecting' };
-        return { placement: circuitPlacement(device, direction, nowMs) };
-    });
+
+    // Validate wrong-way IDs against site devices; build placements and circuit list for ticket
+    const wrongWayIds = Array.isArray(wrongWay) ? wrongWay : [];
+    const wrongWayPlacements = [];
+    const wrongWayCircuits = [];
+    for (const wid of wrongWayIds) {
+        const wDev = site.devices.find(d => d.deviceId === wid);
+        if (!wDev) continue; // unknown device — ignore
+        wrongWayPlacements.push({ placement: 'wrong-way' });
+        wrongWayCircuits.push({ deviceId: wid, deviceName: wDev.zone || wid });
+    }
+
+    const placements = [
+        ...circuits.map(c => {
+            const device = site.devices.find(d => d.deviceId === c.deviceId);
+            if (!device?.tuya) return { placement: 'not-connecting' };
+            return { placement: circuitPlacement(device, direction, nowMs) };
+        }),
+        ...wrongWayPlacements
+    ];
     const priorityResult = determinePriority(placements, riskYes);
     let priority = priorityResult.level;
 
@@ -1028,6 +1043,7 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
                 outcome: circuitResults.find(r => r.deviceId === c.deviceId)?.outcome,
                 deviceName: site.devices.find(d => d.deviceId === c.deviceId)?.zone || c.deviceId
             })),
+            wrongWayCircuits,
             whyReason: whyReason || null,
             whyFrequency: whyFrequency || null,
             priority,

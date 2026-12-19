@@ -720,7 +720,7 @@ export async function createBoostTicket({ operator, callerWords, customerContact
  * @param {string|null} opts.callerWords
  * @param {boolean} opts.needsIoTContact
  */
-export async function createKitchenSwitchTicket({ operator, siteNo, siteName, direction, circuits, whyReason, whyFrequency, priority, raisedToP1, riskYes, callerWords, needsIoTContact }) {
+export async function createKitchenSwitchTicket({ operator, siteNo, siteName, direction, circuits, wrongWayCircuits, whyReason, whyFrequency, priority, raisedToP1, riskYes, callerWords, needsIoTContact }) {
     const dirLabel = direction === 'on' ? 'turned on' : direction === 'keep' ? 'kept on' : 'turned off';
     const nCircuits = circuits.length;
     const confirmedCircuits = circuits.filter(c => c.outcome === 'confirmed');
@@ -756,6 +756,16 @@ export async function createKitchenSwitchTicket({ operator, siteNo, siteName, di
             : (c.outcome || 'unknown');
         const endNote = c.endMs ? ` until ${new Date(c.endMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : '';
         lines.push(`  ${c.deviceName || c.deviceId}: ${outcome}${endNote}`);
+    }
+
+    // Wrong-way circuits: Lighthouse already shows the requested state; nothing was sent
+    if (wrongWayCircuits && wrongWayCircuits.length > 0) {
+        lines.push('');
+        lines.push(`Wrong-way circuits (${wrongWayCircuits.length}): Lighthouse already shows the requested state. Nothing was sent.`);
+        for (const c of wrongWayCircuits) {
+            const stateLabel = direction === 'off' ? 'off' : 'on';
+            lines.push(`  ${c.deviceName || c.deviceId}: Lighthouse shows ${stateLabel} — no write sent. Only the customer can confirm the actual state.`);
+        }
     }
 
     lines.push('');
