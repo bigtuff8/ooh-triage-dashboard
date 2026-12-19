@@ -2572,7 +2572,11 @@ function k170Step8Check(divId, ticketId, deviceId, direction, answer) {
             body: noteText,
             kind: 'additional-notes',
             idempotencyKey: 'k170s8-' + deviceId + '-' + answer + '-' + Date.now()
-        }).catch(() => {}); // best-effort; agent can use the notes box if this fails
+        }).catch(() => {
+            el.insertAdjacentHTML('beforeend', '<div class="alert warn" data-testid="k170-step8-note-failed" style="margin-top:4px">This couldn\'t be added to the ticket. Type it in the notes box below.</div>');
+        });
+    } else if (noteText) {
+        el.insertAdjacentHTML('beforeend', '<div class="alert warn" data-testid="k170-step8-note-failed" style="margin-top:4px">There\'s no ticket to add this to. Type it in the notes box below.</div>');
     }
 }
 
