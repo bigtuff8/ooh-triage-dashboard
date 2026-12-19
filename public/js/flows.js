@@ -22,7 +22,9 @@ const HIDDENCATS = [
     // OOHDASH-82 (design §6): aircon is not a top-level tile — it is reached from smart-entry keywords
     // (suggestion chip) and the in-context shortcut in the heating step. Both start the `aircon` flow,
     // whose only outcome is a captured referral to the IoT team (no dashboard control of AC).
-    { k: 'aircon', ic: '❄️', t: 'Air conditioning', d: 'Handled by the IoT team — captured and referred' }
+    { k: 'aircon', ic: '❄️', t: 'Air conditioning', d: 'Handled by the IoT team — captured and referred' },
+    { k: 'kitchen_keep', ic: '🔌', t: 'Keep kitchen equipment on later', d: 'Keep some or all kitchen circuits on past their timetable' },
+    { k: 'kitchen_off', ic: '🔌', t: 'Turn kitchen equipment off', d: 'Turn some or all kitchen circuits off' }
 ];
 const KEYWORDS = [
     { k: 'hotwater', words: ['hot water', 'no water', 'shower', 'tap', 'washing up', 'wash up'] },
@@ -2214,14 +2216,14 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         }
         if (wrongWayDevs.length) {
             const ss = wrongWayDevs.length === 1 ? 'shows' : 'show'; const it = wrongWayDevs.length === 1 ? 'it' : 'them';
-            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as on, so switching ${it} again from here won't change anything. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as on, so switching ${it} again from here won't change anything. I'm raising it as urgent with the team now.</p>`);
         }
         if (isP1Immediate) sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
         const holdT = ks.filter(d => k170Role(d, 'on', nowMs) === 'hold' && ticked[d.deviceId]);
         if (holdT.length) sayParts.push(`<p>I'll put ${holdT.length === 1 ? 'it' : 'them'} back to normal now.</p>`);
         const dueT = ks.filter(d => k170Role(d, 'on', nowMs) === 'due' && ticked[d.deviceId]);
         if (dueT.length) {
-            const they = dueT.length === 1 ? 'it goes' : 'they go'; const its = dueT.length === 1 ? 'its' : 'their';
+            const they = dueT.length === 1 ? 'It goes' : 'They go'; const its = dueT.length === 1 ? 'its' : 'their';
             sayParts.push(`<p>I'll turn ${GrN(dueT)} on now. ${they} back to ${its} normal timetable when ${dueT.length === 1 ? 'it\'s' : 'they\'re'} next due on.</p>`);
         }
         const finT = ks.filter(d => (k170Role(d, 'on', nowMs) === 'finished' || k170Role(d, 'on', nowMs) === 'cant-tell') && ticked[d.deviceId]);
@@ -2251,7 +2253,7 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         }
         if (wrongWayDevs.length) {
             const ss = wrongWayDevs.length === 1 ? 'shows' : 'show';
-            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as off. The customer says ${wrongWayDevs.length === 1 ? 'it\'s' : 'they\'re'} still on. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as off. The customer says ${wrongWayDevs.length === 1 ? 'it\'s' : 'they\'re'} still on. I'm raising it as urgent with the team now.</p>`);
             sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
         }
     }

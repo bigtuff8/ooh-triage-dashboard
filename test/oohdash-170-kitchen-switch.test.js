@@ -424,3 +424,16 @@ test('control.js calls iotContactCheck (not the whyReason bypass)', () => {
     assert.match(src, /iotContactCheck\(/, 'control.js must call iotContactCheck() to gate the IoT contact line');
     assert.doesNotMatch(src, /needsContact = !!\(whyReason/, 'control.js must not use the whyReason bypass for IoT contact');
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 11: every startFlow target has a CATS/HIDDENCATS entry (renderFlow reads c.ic)
+// ════════════════════════════════════════════════════════════════════════════
+
+test('every startFlow(...) key in flows.js resolves via catOf', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const catBlock = src.slice(src.indexOf('const CATS = ['), src.indexOf('const KEYWORDS = ['));
+    const catKeys = new Set([...catBlock.matchAll(/\{\s*k:\s*'([a-z_]+)'/g)].map(m => m[1]));
+    const started = new Set([...src.matchAll(/startFlow\(\\?'([a-z_]+)\\?'/g)].map(m => m[1]));
+    for (const k of ['kitchen_on', 'kitchen_keep', 'kitchen_off']) assert.ok(started.has(k), `${k} is started somewhere`);
+    for (const k of started) assert.ok(catKeys.has(k), `startFlow target '${k}' must be in CATS or HIDDENCATS`);
+});
