@@ -987,19 +987,13 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
         }
     }
 
-    // Determine priority using per-circuit placements
-    const { determinePriority } = await import('./kitchen-switch.js');
+    // Determine priority using per-circuit placements (via tested kitchen-switch helpers)
+    const { determinePriority, circuitPlacement, needsIoTContact: iotContactCheck } = await import('./kitchen-switch.js');
+    const nowMs = Date.now();
     const placements = circuits.map(c => {
         const device = site.devices.find(d => d.deviceId === c.deviceId);
-        const result = circuitResults.find(r => r.deviceId === c.deviceId);
         if (!device?.tuya) return { placement: 'not-connecting' };
-        const v = device.tuya?.verdict;
-        if (v === 'A' || v === 'D') return { placement: 'should-be-on' };
-        const alreadyOn = ['B', 'B-unscheduled', 'B-outside', 'E'].includes(v);
-        const alreadyOff = ['A', 'C', 'D', 'off-unknown'].includes(v);
-        if ((direction === 'on' || direction === 'keep') && alreadyOn) return { placement: 'wrong-way' };
-        if (direction === 'off' && alreadyOff) return { placement: 'wrong-way' };
-        return { placement: 'sendable' };
+        return { placement: circuitPlacement(device, direction, nowMs) };
     });
     const priorityResult = determinePriority(placements, riskYes);
     let priority = priorityResult.level;
@@ -1018,7 +1012,12 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
     let ticket = null;
     try {
         const { createKitchenSwitchTicket } = await import('./zendesk.js');
-        const needsContact = !!(whyReason || whyFrequency);
+        const circuitEndsForContact = circuits.map((c, i) => ({
+            placement: placements[i].placement,
+            endMs: c.endMs || null,
+            circuit: site.devices.find(d => d.deviceId === c.deviceId)
+        }));
+        const needsContact = iotContactCheck(circuitEndsForContact, nowMs, config.kitchenSwitch?.askWhyThresholdMs ?? 3600000);
         ticket = await createKitchenSwitchTicket({
             operator,
             siteNo: site.siteNo,

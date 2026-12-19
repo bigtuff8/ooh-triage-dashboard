@@ -407,3 +407,20 @@ test('kitchen-all chip uses startFlow(kitchen_on), not flowStep with kSel __all_
     const hasOldPattern = lines.some(l => l.includes('kSel') && l.includes('__all__'));
     assert.ok(!hasOldPattern, 'kitchen-all onclick must not use kSel:__all__');
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 10: needsIoTContact wired into dispatchKitchenSwitch (not bypassed)
+// ════════════════════════════════════════════════════════════════════════════
+
+test('control.js imports needsIoTContact from kitchen-switch.js', () => {
+    const src = readFileSync(new URL('../services/control.js', import.meta.url), 'utf8');
+    // The import destructuring must name iotContactCheck (aliased from needsIoTContact)
+    assert.match(src, /needsIoTContact: iotContactCheck/, 'control.js must import needsIoTContact as iotContactCheck from kitchen-switch.js');
+});
+
+test('control.js calls iotContactCheck (not the whyReason bypass)', () => {
+    const src = readFileSync(new URL('../services/control.js', import.meta.url), 'utf8');
+    // Must call the helper, not use the old !!(whyReason || whyFrequency) shortcut
+    assert.match(src, /iotContactCheck\(/, 'control.js must call iotContactCheck() to gate the IoT contact line');
+    assert.doesNotMatch(src, /needsContact = !!\(whyReason/, 'control.js must not use the whyReason bypass for IoT contact');
+});
