@@ -607,3 +607,8 @@ test('flows.js: kitchen_off flow guards against flag-off entry', () => {
     assert.ok(guardIdx !== -1 && guardIdx < ksIdx,
         'kitchen_off must guard against flag-off before accessing ws.devices');
 });
+
+test('config.js: kitchen switch is off unless OOH_KITCHEN_SWITCH_ENABLED is exactly "true"', () => {
+    const src = readFileSync(new URL('../config.js', import.meta.url), 'utf8');
+    assert.match(src, /OOH_KITCHEN_SWITCH_ENABLED \?\? ''\)\.trim\(\)\.toLowerCase\(\) === 'true'/);
+});
