@@ -390,22 +390,47 @@ test('dispatchKitchenSwitch: returns { ticket, circuits } shape', () => {
 });
 
 // ════════════════════════════════════════════════════════════════════════════
-// SECTION 9: Chip routing — "Several / all of it" button uses startFlow
+// SECTION 9: Chip routing — "Several / all of it" button is conditional on kitchenSwitchAvailable
 // ════════════════════════════════════════════════════════════════════════════
 
-test('kitchen-all chip uses startFlow(kitchen_on), not flowStep with kSel __all__', () => {
+test('kitchen-all chip: available-path uses startFlow(kitchen_on)', () => {
     const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
     const lines = src.split('\n').filter(l => l.includes('kitchen-all'));
 
     assert.ok(lines.length > 0, 'kitchen-all button must exist in flows.js');
 
-    // The button onclick must invoke startFlow with kitchen_on
+    // The available path must invoke startFlow with kitchen_on
     const hasStartFlow = lines.some(l => l.includes('startFlow') && l.includes('kitchen_on'));
-    assert.ok(hasStartFlow, 'kitchen-all onclick must call startFlow with kitchen_on');
+    assert.ok(hasStartFlow, 'kitchen-all available-path onclick must call startFlow with kitchen_on');
+});
 
-    // The button onclick must NOT use the old kSel:'__all__' pattern
-    const hasOldPattern = lines.some(l => l.includes('kSel') && l.includes('__all__'));
-    assert.ok(!hasOldPattern, 'kitchen-all onclick must not use kSel:__all__');
+test('kitchen-all chip: unavailable-path uses flowStep with kSel __all__ (flag-off fallback)', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const lines = src.split('\n').filter(l => l.includes('kitchen-all'));
+
+    // The unavailable-path (flag off) must use the pre-170 kSel:__all__ pattern
+    const hasFallback = lines.some(l => l.includes('kSel') && l.includes('__all__'));
+    assert.ok(hasFallback, 'kitchen-all unavailable-path must use flowStep({kSel:\'__all__\'}) when flag is off');
+});
+
+test('kitchen-all chip: routing is conditional on ws.kitchenSwitchAvailable', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const lines = src.split('\n').filter(l => l.includes('kitchen-all') || l.includes('kitchenSwitchAvailable'));
+    const hasConditional = lines.some(l => l.includes('kitchenSwitchAvailable'));
+    assert.ok(hasConditional, 'kitchen picker must condition the kitchen-all routing on ws.kitchenSwitchAvailable');
+});
+
+test('keep/off chips (kitchen-keep-on-later, kitchen-off-some) are conditional on kitchenSwitchAvailable', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    // Extract the kitchen picker section — between the kitchen-all and not-listed buttons
+    const keepIdx = src.indexOf('kitchen-keep-on-later');
+    const offIdx  = src.indexOf('kitchen-off-some');
+    assert.ok(keepIdx !== -1, 'kitchen-keep-on-later chip must exist');
+    assert.ok(offIdx  !== -1, 'kitchen-off-some chip must exist');
+    // Both chips must appear in a block that is guarded by kitchenSwitchAvailable
+    const pickStart = src.lastIndexOf('kitchenSwitchAvailable', keepIdx);
+    assert.ok(pickStart !== -1 && pickStart < keepIdx,
+        'keep/off chips must be inside the kitchenSwitchAvailable conditional block');
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -532,4 +557,58 @@ test('result headline does not claim a switch when no circuits were written', ()
 test('ticket subject does not claim a switch when no circuits were written', () => {
     const src = readFileSync(new URL('../services/zendesk.js', import.meta.url), 'utf8');
     assert.match(src, /shows the wrong way — nothing switched/);
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 16: OOHDASH-170 flag-hide — kitchenSwitchAvailable gates tile and chips
+// ════════════════════════════════════════════════════════════════════════════
+
+test('routes/api.js: workspacePayload includes kitchenSwitchAvailable derived from config.kitchenSwitch.enabled', () => {
+    const src = readFileSync(new URL('../routes/api.js', import.meta.url), 'utf8');
+    assert.match(src, /kitchenSwitchAvailable:\s*!!config\.kitchenSwitch\?\.enabled/,
+        'workspacePayload must expose kitchenSwitchAvailable as !!config.kitchenSwitch?.enabled');
+});
+
+test('views.js: kitchen_on tile is filtered out when kitchenSwitchAvailable is falsy', () => {
+    const src = readFileSync(new URL('../public/js/views.js', import.meta.url), 'utf8');
+    // The CATS.map must be preceded by a filter that excludes kitchen_on when flag is false
+    assert.match(src, /CATS\.filter\(c => c\.k !== 'kitchen_on' \|\| ws\.kitchenSwitchAvailable\)/,
+        'views.js must filter kitchen_on tile on kitchenSwitchAvailable');
+});
+
+test('flows.js: kitchen_on flow guards against flag-off entry', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    // Extract the kitchen_on function body to verify the guard is at the top
+    const fnStart = src.indexOf('kitchen_on(ws, f) {');
+    assert.ok(fnStart !== -1, 'kitchen_on flow must exist');
+    // The guard must appear before the first real ks = ws.devices line
+    const guardIdx = src.indexOf('!ws.kitchenSwitchAvailable', fnStart);
+    const ksIdx    = src.indexOf('ws.devices.filter(d => d.kind', fnStart);
+    assert.ok(guardIdx !== -1 && guardIdx < ksIdx,
+        'kitchen_on must guard against flag-off before accessing ws.devices');
+});
+
+test('flows.js: kitchen_keep flow guards against flag-off entry', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const fnStart = src.indexOf('kitchen_keep(ws, f) {');
+    assert.ok(fnStart !== -1, 'kitchen_keep flow must exist');
+    const guardIdx = src.indexOf('!ws.kitchenSwitchAvailable', fnStart);
+    const ksIdx    = src.indexOf('ws.devices.filter(d => d.kind', fnStart);
+    assert.ok(guardIdx !== -1 && guardIdx < ksIdx,
+        'kitchen_keep must guard against flag-off before accessing ws.devices');
+});
+
+test('flows.js: kitchen_off flow guards against flag-off entry', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    const fnStart = src.indexOf('kitchen_off(ws, f) {');
+    assert.ok(fnStart !== -1, 'kitchen_off flow must exist');
+    const guardIdx = src.indexOf('!ws.kitchenSwitchAvailable', fnStart);
+    const ksIdx    = src.indexOf('ws.devices.filter(d => d.kind', fnStart);
+    assert.ok(guardIdx !== -1 && guardIdx < ksIdx,
+        'kitchen_off must guard against flag-off before accessing ws.devices');
+});
+
+test('config.js: kitchen switch is off unless OOH_KITCHEN_SWITCH_ENABLED is exactly "true"', () => {
+    const src = readFileSync(new URL('../config.js', import.meta.url), 'utf8');
+    assert.match(src, /OOH_KITCHEN_SWITCH_ENABLED \?\? ''\)\.trim\(\)\.toLowerCase\(\) === 'true'/);
 });

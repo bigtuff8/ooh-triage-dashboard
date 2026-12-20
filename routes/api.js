@@ -420,6 +420,9 @@ async function workspacePayload(site) {
         degraded: bridgeDegraded(),
         boilerControl: bcForPayload,
         boostAvailable,
+        // OOHDASH-170 flag-hide: front end gates the kitchen_on tile and bulk-switch chips on this.
+        // When false (OOH_KITCHEN_SWITCH_ENABLED=false), the dashboard behaves as v1.7.9.
+        kitchenSwitchAvailable: !!config.kitchenSwitch?.enabled,
         activeBoostHolds
     };
 }

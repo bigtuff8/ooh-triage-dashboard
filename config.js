@@ -271,7 +271,8 @@ export const config = {
     // OOHDASH-170: bulk kitchen switch (turn on / keep on / turn off multiple circuits).
     // Defaults ON. Acts as an off-switch so the feature can be pulled without a release.
     kitchenSwitch: {
-        enabled: (process.env.OOH_KITCHEN_SWITCH_ENABLED ?? '').trim().toLowerCase() !== 'false',
+        // Off unless explicitly enabled: live back-to-back write timing is not yet confirmed (SD-515/SD-613).
+        enabled: (process.env.OOH_KITCHEN_SWITCH_ENABLED ?? '').trim().toLowerCase() === 'true',
         confirmWindowMs: parseInt(env('OOH_KITCHEN_SWITCH_CONFIRM_MS', '120000'), 10),  // 2 minutes
         writeGapMs: parseInt(env('OOH_KITCHEN_SWITCH_WRITE_GAP_MS', '500'), 10),         // gap between sequential writes
         askWhyThresholdMs: parseInt(env('OOH_KITCHEN_ASK_WHY_THRESHOLD_MS', '3600000'), 10),  // 1 hour
