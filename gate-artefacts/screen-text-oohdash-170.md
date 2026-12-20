@@ -1,16 +1,16 @@
 # OOHDASH-170 Screen-text diff — kitchen_on / kitchen_keep / kitchen_off
 
-**Date:** 2026-12-19. **Branch:** test/oohdash-170-screen-text. **Commits:** c864ca6 (pass 1), 48b5c37 (fixes), current (pass 2 results). **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA\_MODE=fixture, AUTH\_MODE=dev, WRITES\_DISABLED=false). **Test specs:** oohdash-170-st3.spec.js (plan states), oohdash-170-st4.spec.js (result screens). **Captured states:** 15 live across all three flows.
+**Date:** 2026-12-19/20. **Branch:** test/oohdash-170-screen-text. **Commits:** c864ca6 (pass 1), 48b5c37 (fixes), 0aef073 (pass 2 artefact), 5a19ebe (pass 3 fixes), current (pass 3 results). **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA\_MODE=fixture, AUTH\_MODE=dev, WRITES\_DISABLED=false). **Test specs:** oohdash-170-st3–st5.spec.js. **Captured states:** 23 live across all three flows.
 
-Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19):
+Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 
-| Device | Zone | State | Verdict | kitchen\_on role | kitchen\_keep role | kitchen\_off role |
-|---|---|---|---|---|---|---|
-| gk-8888-fryer-1 | Fryer | Off | A — should be on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
-| gk-8888-glasswasher-1 | Glass washer | On | B — on as expected | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) |
-| gk-8888-dishwasher-1 | Dishwasher | Off | D — no schedule always-on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
-| gk-8888-potwash-1 | Pot wash | On | E — on, no load | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) |
-| gk-8888-bainmarie-1 | Bain-marie | Off | C — off per schedule, nextOn 23:59 | due (P2, ticked) | off (non-tick) | wrong-way (P1, non-tick) |
+| Device | Zone | State | Verdict | kitchen\_on role | kitchen\_keep role | kitchen\_off role (pass 2) | kitchen\_off role (pass 3) |
+|---|---|---|---|---|---|---|---|
+| gk-8888-fryer-1 | Fryer | Off | A — should be on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) | cust-on (tickable) |
+| gk-8888-glasswasher-1 | Glass washer | On | B — on as expected | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) | switch (pre-ticked) |
+| gk-8888-dishwasher-1 | Dishwasher | Off | D — no schedule always-on | gap (P1, ticked) | off (non-tick) | wrong-way (P1, non-tick) | cust-on (tickable) |
+| gk-8888-potwash-1 | Pot wash | On | E — on, no load | wrong-way (P1, non-tick) | ending (pre-ticked) | switch (pre-ticked) | switch (pre-ticked) |
+| gk-8888-bainmarie-1 | Bain-marie | Off | C — off per schedule, nextOn 23:59 | due→finished after midnight | off (non-tick) | wrong-way (P1, non-tick) | cust-on (tickable) |
 
 ---
 
@@ -192,6 +192,93 @@ Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19)
 
 ---
 
+## I. kitchen\_off — cust-on opt-in plan step (pass 3, commit 5a19ebe)
+
+| State | Real text (observed) | Design text | Match? |
+|---|---|---|---|
+| Hint text | "☑ Tick what the customer wants off. If the customer says a circuit is on but Lighthouse shows it off, tick it too — it goes in as a wrong-way fault (P1, nothing sent)." | Opt-in wrong-way detection | Yes — FIXED (was misleading "tick it too — that's a wrong-way fault" in pass 2) |
+| Fryer checkbox (cust-on role) | Enabled checkbox with `data-testid="k170-tick-gk-8888-fryer-1"` | Tickable opt-in | Yes |
+| Fryer timetable tag (unticked) | "Customer says it's on" (amber) | Cust-on unticked | Yes |
+| Fryer why text (unticked) | "Lighthouse shows off, customer says it's on. Tick to flag as a wrong-way fault." | Unticked instruction | Yes |
+| Fryer why text (ticked) | "Lighthouse shows off, customer says it's on. Ticked — this is a wrong-way fault." | Ticked confirmation | Yes |
+| Priority indicator (after tick) | "🚨 This raises a P1 — Circuit showing the wrong way." | P1 on cust-on ticked | Yes |
+| Confirm button (mixed) | "Turn off 2 circuits and raise P1" | Mixed switch + cust-on | Yes |
+| Confirm button (cust-on only) | "Raise P1 (wrong-way fault)" | Wrong-way only | Yes |
+
+---
+
+## J. kitchen\_off — cust-on results (pass 3)
+
+| State | Real text (observed) | Design text | Match? |
+|---|---|---|---|
+| Cust-on only result — say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference 45128." | P1 say script | Yes |
+| Cust-on only result — P1 dispatch note | "The on-call agent has been sent a text message." | §4 step 7 P1 | Yes |
+| Cust-on only result — WHAT HAPPENED headline | "✔ Kitchen circuits turned off" | Should reflect that 0 circuits were switched | NO — see mismatch 4 |
+| Cust-on only result — circuit rows | (none — no circuits were switched) | Expected: no rows for circuits not switched | Yes — no false rows |
+| Mixed result — say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference 45129." | P1 say script | Yes |
+| Mixed result — circuit rows | "✅ Glass washer: off until 00:00 / ✅ Pot wash: off until 00:00" | Confirmed switch circuits | Yes |
+| Pure switch result — say script | "That's 2 circuits turned off. It's logged, reference 45134." | P2 say script | Yes |
+| Pure switch result — P2 priority note | "The IoT team picks this up the next working day." | P2 note | Yes |
+
+---
+
+## K. Step 8 wrong-way check (pass 3)
+
+| State | Real text (observed) | Design text | Match? |
+|---|---|---|---|
+| kitchen\_on step 8 — heading | "Glass washer: Have they come on now?" | §4 step 8: "Have they come on now?" | Yes |
+| kitchen\_on step 8 — buttons | "Yes / No" | §4 step 8: "Yes · No" | Yes |
+| kitchen\_on step 8 — warning note | "Don't use the panel button for these — pressing it could turn them off." | §4 step 8: panel warning | Yes |
+| kitchen\_on step 8 count | 2 (glass washer + pot wash, both wrong-way) | One per wrong-way circuit | Yes |
+| kitchen\_on step 8 — Yes result | "Customer confirmed it's come on. Noted." | §4 step 8 yes outcome | Yes |
+| kitchen\_on step 8 — No result | "Still off — ask the customer to check the fuse board. If there's no power at all, they'll need an electrician. Don't use the panel button for these circuits." | §4 step 8 no → fuse board | Yes |
+| kitchen\_on step 8 — note API succeeds | No `k170-step8-note-failed` shown (`false`) | Note added silently | Yes |
+| kitchen\_off step 8 — heading | "Fryer: Ask the customer to switch it off at the appliance if it's safe to do so." | §5 step 8 off direction | Yes |
+| kitchen\_off step 8 — panel warning | "Don't use the panel button for these — pressing it could turn them off." | Panel warning | Yes |
+| kitchen\_off step 8 — button | "Done — noted" | §5 step 8 ack button | Yes |
+| kitchen\_off step 8 — ack result | "Noted — customer asked to switch off at the appliance." | §5 step 8 ack outcome | Yes |
+| Step 8 note failure — warning text | "This couldn't be added to the ticket. Type it in the notes box below." | Mocked API 500 failure path | Yes |
+| Regression — kitchen\_keep step 8 | Absent (P2, no wrong-way circuits) | Only appears for wrong-way | Yes |
+| Regression — kitchen\_off pure switch step 8 | Absent (0 count) | Only appears for cust-on ticked | Yes |
+
+---
+
+## Mismatches ranked by severity
+
+### 1 (RESOLVED in 5a19ebe) — kitchen\_off wrong-way circuits not raising P1
+
+| Field | Detail |
+|---|---|
+| Status | RESOLVED — wrongWay[] array added; backend correctly raises P1 |
+| Evidence | k3-ww-only-p1-dispatch = `true`. k3-mixed-p1-dispatch = `true`. k3-ww-only-confirm-btn = "Raise P1 (wrong-way fault)". |
+
+### 2 (RESOLVED in 5a19ebe) — Post-result wrong-way check step (design step 8) absent
+
+| Field | Detail |
+|---|---|
+| Status | RESOLVED — step 8 implemented for all three flows |
+| Evidence | k3-kon-step8-on-visible = `true` (2 panels). k3-kon-step8-yes-result = "Customer confirmed it's come on. Noted." k3-kon-step8-no-result = "Still off — ask the customer to check the fuse board." k3-mixed-step8-off-visible = `true`. |
+
+### 3 (RESOLVED in 5a19ebe) — kitchen\_off hint text contradicted disabled checkboxes
+
+| Field | Detail |
+|---|---|
+| Status | RESOLVED — hint text updated, cust-on circuits now tickable |
+| Evidence | k3-cust-on-before-tick = `{"hasBeforeTick":true}`. k3-fryer-cb-enabled = `true`. Hint now says "it goes in as a wrong-way fault (P1, nothing sent)". |
+
+### 4 (CODE BUG, HIGH) — Result card says "Kitchen circuits turned off" when 0 circuits were switched
+
+| Field | Detail |
+|---|---|
+| Severity | HIGH — result page claims an action was completed when it was not; coordinator specifically asked to verify no screen claims something was done when it wasn't |
+| Evidence | k3-ww-only-result: "WHAT HAPPENED / ✔ Kitchen circuits turned off / Ticket #45128". In this test run: 0 switch circuits (glasswasher + potwash unticked), only fryer ticked as cust-on wrong-way. Backend received `circuits=[]`, `wrongWay=['gk-8888-fryer-1']`. No circuit was switched. Result says "Kitchen circuits turned off". Also: ticket headline in sidebar shows "URGENT: Kitchen equipment turned off — 0 of 0 confirmed". |
+| Root cause | `k170ResultHtml()` sets `headline = 'Kitchen circuits turned off'` unconditionally for `mode === 'off'` regardless of whether `circuitResults.length === 0`. |
+| File | `public/js/flows.js:2463` (headline for 'off' mode in k170ResultHtml). |
+| Required fix | When `circuitResults.length === 0` and `wrongWayIds.length > 0`, the headline should be "P1 raised — wrong-way fault" or similar (not "Kitchen circuits turned off"). |
+| Routes to | Author (code bug) |
+
+---
+
 ## Resolved from pass 1
 
 | Mismatch | Fix commit | Verified |
@@ -199,3 +286,11 @@ Fixture site 8888 device verdicts at capture time (~23:00–23:30 on 2026-12-19)
 | kitchen\_keep and kitchen\_off crash on entry (HIDDENCATS missing) | 48b5c37 | Yes — both flows load correctly |
 | Lowercase "it goes" in bain-marie due-on say box | 48b5c37 | Yes — "It goes" capitalised |
 | Double "no need to call back" in combined P1 say box | 48b5c37 | Yes — `{"countNeedToCallBack":1,"hasDoublePhrase":false}` |
+
+## Resolved from pass 2
+
+| Mismatch | Fix commit | Verified |
+|---|---|---|
+| kitchen\_off wrong-way → plan P1 but result P2 | 5a19ebe | Yes — wrongWay[] array; both ww-only and mixed return P1 at result |
+| Post-result wrong-way check (design step 8) absent | 5a19ebe | Yes — Yes/No for kitchen\_on; ack for kitchen\_off; note failure path |
+| kitchen\_off hint text contradicts disabled checkboxes | 5a19ebe | Yes — cust-on circuits now tickable with correct before/after-tick text |
