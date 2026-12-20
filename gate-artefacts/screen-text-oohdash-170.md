@@ -1,6 +1,6 @@
 # OOHDASH-170 Screen-text diff — kitchen_on / kitchen_keep / kitchen_off
 
-**Date:** 2026-12-19/20. **Branch:** test/oohdash-170-screen-text. **Commits:** c864ca6 (pass 1), 48b5c37 (fixes), 0aef073 (pass 2 artefact), 5a19ebe (pass 3 fixes), current (pass 3 results). **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA\_MODE=fixture, AUTH\_MODE=dev, WRITES\_DISABLED=false). **Test specs:** oohdash-170-st3–st5.spec.js. **Captured states:** 23 live across all three flows.
+**Date:** 2026-12-19/20. **Branch:** test/oohdash-170-screen-text. **Commits:** c864ca6 (pass 1), 48b5c37 (fixes), 0aef073 (pass 2 artefact), 5a19ebe (pass 3 fixes), 080e80c (pass 3 artefact), ab53a4a (pass 4 fixes). **Fixture site:** 8888 (OOHDASH-140 Tuya Fixture Site, Greene King). **Method:** Playwright E2E against fixture server (port 3156, DATA\_MODE=fixture, AUTH\_MODE=dev, WRITES\_DISABLED=false). **Test specs:** oohdash-170-st3–st6.spec.js. **Captured states:** 28 live across all three flows (passes 1–4).
 
 Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 
@@ -213,7 +213,7 @@ Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 |---|---|---|---|
 | Cust-on only result — say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference 45128." | P1 say script | Yes |
 | Cust-on only result — P1 dispatch note | "The on-call agent has been sent a text message." | §4 step 7 P1 | Yes |
-| Cust-on only result — WHAT HAPPENED headline | "✔ Kitchen circuits turned off" | Should reflect that 0 circuits were switched | NO — see mismatch 4 |
+| Cust-on only result — WHAT HAPPENED headline | "✔ Raised as urgent — nothing was switched" | Should reflect that 0 circuits were switched | Yes (FIXED ab53a4a) |
 | Cust-on only result — circuit rows | (none — no circuits were switched) | Expected: no rows for circuits not switched | Yes — no false rows |
 | Mixed result — say script | "I've raised this as urgent with our team. You don't need to call us back; they'll pick it up as soon as they can. Reference 45129." | P1 say script | Yes |
 | Mixed result — circuit rows | "✅ Glass washer: off until 00:00 / ✅ Pot wash: off until 00:00" | Confirmed switch circuits | Yes |
@@ -266,16 +266,13 @@ Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 | Status | RESOLVED — hint text updated, cust-on circuits now tickable |
 | Evidence | k3-cust-on-before-tick = `{"hasBeforeTick":true}`. k3-fryer-cb-enabled = `true`. Hint now says "it goes in as a wrong-way fault (P1, nothing sent)". |
 
-### 4 (CODE BUG, HIGH) — Result card says "Kitchen circuits turned off" when 0 circuits were switched
+### 4 (RESOLVED in ab53a4a) — Result card said "Kitchen circuits turned off" when 0 circuits were switched
 
 | Field | Detail |
 |---|---|
-| Severity | HIGH — result page claims an action was completed when it was not; coordinator specifically asked to verify no screen claims something was done when it wasn't |
-| Evidence | k3-ww-only-result: "WHAT HAPPENED / ✔ Kitchen circuits turned off / Ticket #45128". In this test run: 0 switch circuits (glasswasher + potwash unticked), only fryer ticked as cust-on wrong-way. Backend received `circuits=[]`, `wrongWay=['gk-8888-fryer-1']`. No circuit was switched. Result says "Kitchen circuits turned off". Also: ticket headline in sidebar shows "URGENT: Kitchen equipment turned off — 0 of 0 confirmed". |
-| Root cause | `k170ResultHtml()` sets `headline = 'Kitchen circuits turned off'` unconditionally for `mode === 'off'` regardless of whether `circuitResults.length === 0`. |
-| File | `public/js/flows.js:2463` (headline for 'off' mode in k170ResultHtml). |
-| Required fix | When `circuitResults.length === 0` and `wrongWayIds.length > 0`, the headline should be "P1 raised — wrong-way fault" or similar (not "Kitchen circuits turned off"). |
-| Routes to | Author (code bug) |
+| Status | RESOLVED — headline now conditional on what was actually written |
+| Evidence | p4-ww-only: `{"hasWrongHeadline":false,"hasCorrectHeadline":true}`. Observed: "✔ Raised as urgent — nothing was switched". Ticket sidebar: "URGENT: Kitchen equipment shows the wrong way — nothing switched". |
+| Fix | `k170ResultHtml()` `flows.js:2494–2498` — headline now branches on `circuitResults.length` and `confirmedN`. Nothing written → "Raised as urgent — nothing was switched"; all confirmed → "Kitchen circuits turned on/kept on/turned off"; partial → "N of M kitchen circuits …"; none confirmed → "Kitchen circuits not confirmed yet". |
 
 ---
 
@@ -287,6 +284,23 @@ Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 | Lowercase "it goes" in bain-marie due-on say box | 48b5c37 | Yes — "It goes" capitalised |
 | Double "no need to call back" in combined P1 say box | 48b5c37 | Yes — `{"countNeedToCallBack":1,"hasDoublePhrase":false}` |
 
+## L. Pass 4 — headline variants (ab53a4a)
+
+| State | Real text (observed) | Design spec | Match? |
+|---|---|---|---|
+| ww-only result — WHAT HAPPENED headline | "✔ Raised as urgent — nothing was switched" | "Raised as urgent — nothing was switched" | Yes |
+| ww-only result — ticket sidebar subject | "URGENT: Kitchen equipment shows the wrong way — nothing switched" | "Kitchen equipment shows the wrong way — nothing switched" | Yes |
+| ww-only result — P1 dispatch note | "The on-call agent has been sent a text message." | §4 step 7 P1 | Yes |
+| mixed kitchen\_off result — WHAT HAPPENED headline | "✔ Kitchen circuits turned off" | "Kitchen circuits turned off" (all confirmed) | Yes |
+| mixed kitchen\_off result — P1 dispatch | Present (`k170-p1-dispatch` visible) | P1 when any wrong-way | Yes |
+| kitchen\_on all-confirmed headline | "✔ Kitchen circuits turned on" | "Kitchen circuits turned on" | Yes |
+| kitchen\_keep regression headline | "✔ Kitchen circuits kept on" | "Kitchen circuits kept on" | Yes |
+| kitchen\_keep regression — P1 dispatch | Absent (P2) | P2, no on-call text | Yes |
+| Step 8 regression — No result | "Still off — ask the customer to check the fuse board. If there's no power at all, they'll need an electrician. Don't use the panel button for these circuits." | §4 step 8 no → fuse board | Yes |
+| Step 8 panel count | 2 (glass washer + pot wash, both wrong-way) | One per wrong-way circuit | Yes |
+
+---
+
 ## Resolved from pass 2
 
 | Mismatch | Fix commit | Verified |
@@ -294,3 +308,9 @@ Fixture site 8888 device verdicts (pass 2, ~23:00–23:30 on 2026-12-19):
 | kitchen\_off wrong-way → plan P1 but result P2 | 5a19ebe | Yes — wrongWay[] array; both ww-only and mixed return P1 at result |
 | Post-result wrong-way check (design step 8) absent | 5a19ebe | Yes — Yes/No for kitchen\_on; ack for kitchen\_off; note failure path |
 | kitchen\_off hint text contradicts disabled checkboxes | 5a19ebe | Yes — cust-on circuits now tickable with correct before/after-tick text |
+
+## Resolved from pass 3
+
+| Mismatch | Fix commit | Verified |
+|---|---|---|
+| Result headline false claim: "Kitchen circuits turned off" when 0 switched | ab53a4a | Yes — headline now "Raised as urgent — nothing was switched"; ticket subject updated; pass |
