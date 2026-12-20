@@ -538,7 +538,7 @@ function renderWorkspace() {
    <h3>What is the customer reporting?</h3>
    <input class="issueinput" id="iq" data-testid="smart-entry" placeholder="Type it in the customer&#39;s words — e.g. &quot;pub is freezing&quot;, &quot;no power in the kitchen&quot;..." autocomplete="off" oninput="issueSearch(this.value)">
    <div class="sugg" id="isugg"></div>
-   <div class="tiles" data-testid="category-tiles">${CATS.map(c => `<div class="tile" data-testid="tile-${c.k}" onclick="startTileFlow('${c.k}')"><div class="tt">${c.ic} ${c.t}</div><div class="td">${c.d}</div></div>`).join('')}</div></div>`;
+   <div class="tiles" data-testid="category-tiles">${CATS.filter(c => c.k !== 'kitchen_on' || ws.kitchenSwitchAvailable).map(c => `<div class="tile" data-testid="tile-${c.k}" onclick="startTileFlow('${c.k}')"><div class="tt">${c.ic} ${c.t}</div><div class="td">${c.d}</div></div>`).join('')}</div></div>`;
 
     $('#view').innerHTML = `<div class="content"><div class="wsgrid">
   <div>

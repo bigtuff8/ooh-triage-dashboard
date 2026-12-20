@@ -3059,7 +3059,10 @@ const FLOWR = {
                     `<button class="chip" data-testid="kitchen-circuit-${i}" onclick="flowStep({kSel:'${String(d.deviceId).replace(/'/g, "\\\\'")}'})">${dyn(kName(d))}</button>`).join('');
                 return `<div data-testid="kitchen-picker">${sayBox('', 'which piece of kitchen equipment is the problem?')}
    <div class="fromlist" data-testid="from-equipment-list">📋 <b>From this site's equipment list.</b> These are the kitchen circuits Lighthouse controls here; the names come from this site, not a fixed list.</div>
-   ${answers(chips + '<button data-testid="kitchen-all" class="chip" onclick="startFlow(\'kitchen_on\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >Several / all of it</button><button data-testid="kitchen-keep-on-later" class="chip" onclick="startFlow(\'kitchen_keep\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want it kept on later</button><button data-testid="kitchen-off-some" class="chip" onclick="startFlow(\'kitchen_off\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want some or all of it turned off</button><button data-testid="kitchen-not-listed" class="chip" onclick="flowStep({kSel:\'__other__\'})">Something not on this list</button>')}</div>`;
+   ${answers(chips + (ws.kitchenSwitchAvailable
+       ? '<button data-testid="kitchen-all" class="chip" onclick="startFlow(\'kitchen_on\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >Several / all of it</button><button data-testid="kitchen-keep-on-later" class="chip" onclick="startFlow(\'kitchen_keep\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want it kept on later</button><button data-testid="kitchen-off-some" class="chip" onclick="startFlow(\'kitchen_off\',state.flow&&state.flow.data&&state.flow.data.freeText||\'\')" >They want some or all of it turned off</button>'
+       : '<button data-testid="kitchen-all" class="chip" onclick="flowStep({kSel:\'__all__\'})">Several / all of it</button>'
+   ) + '<button data-testid="kitchen-not-listed" class="chip" onclick="flowStep({kSel:\'__other__\'})">Something not on this list</button>')}</div>`;
             }
         }
 
@@ -3287,6 +3290,12 @@ const FLOWR = {
     // OOHDASH-170 — bulk kitchen power-pause (on / keep / off)
 
     kitchen_on(ws, f) {
+        // OOHDASH-170 flag-hide: guard — only reachable when kitchenSwitchAvailable is true.
+        // Keyword routing does not reach here; direct URL hacks and old bookmarks might.
+        if (!ws.kitchenSwitchAvailable) {
+            return infoBox('Switching several kitchen circuits isn\'t available from here yet. Use the Kitchen equipment tile for individual circuits.') +
+                `<div class="chips" style="margin-top:8px"><button class="chip" onclick="startFlow('kitchen',state.flow&&state.flow.data&&state.flow.data.freeText||'')">Go to Kitchen equipment</button></div>`;
+        }
         // "My kitchen equipment is all off" — turn on ticked circuits now.
         const ks = ws.devices.filter(d => d.kind === 'kitchen');
         if (!ks.length) {
@@ -3369,6 +3378,11 @@ const FLOWR = {
     },
 
     kitchen_keep(ws, f) {
+        // OOHDASH-170 flag-hide: guard — only reachable when kitchenSwitchAvailable is true.
+        if (!ws.kitchenSwitchAvailable) {
+            return infoBox('Switching several kitchen circuits isn\'t available from here yet. Use the Kitchen equipment tile for individual circuits.') +
+                `<div class="chips" style="margin-top:8px"><button class="chip" onclick="startFlow('kitchen',state.flow&&state.flow.data&&state.flow.data.freeText||'')">Go to Kitchen equipment</button></div>`;
+        }
         // "They want it kept on later" — keep ticked circuits on past their off time.
         const ks = ws.devices.filter(d => d.kind === 'kitchen');
         if (!ks.length) {
@@ -3421,6 +3435,11 @@ const FLOWR = {
     },
 
     kitchen_off(ws, f) {
+        // OOHDASH-170 flag-hide: guard — only reachable when kitchenSwitchAvailable is true.
+        if (!ws.kitchenSwitchAvailable) {
+            return infoBox('Switching several kitchen circuits isn\'t available from here yet. Use the Kitchen equipment tile for individual circuits.') +
+                `<div class="chips" style="margin-top:8px"><button class="chip" onclick="startFlow('kitchen',state.flow&&state.flow.data&&state.flow.data.freeText||'')">Go to Kitchen equipment</button></div>`;
+        }
         // "They want some or all of it turned off" — turn off ticked circuits.
         const ks = ws.devices.filter(d => d.kind === 'kitchen');
         if (!ks.length) {
