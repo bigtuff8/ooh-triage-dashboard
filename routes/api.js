@@ -452,13 +452,14 @@ router.post('/boiler-boost', wrap(async (req, res) => {
 
 router.post('/kitchen-switch', wrap(async (req, res) => {
     const op = req.session.operator;
-    const { siteNo, confirmToken, direction, circuits, whyReason, whyFrequency, riskYes, callerWords } = req.body;
+    const { siteNo, confirmToken, direction, circuits, wrongWay, whyReason, whyFrequency, riskYes, callerWords } = req.body;
     const result = await control.dispatchKitchenSwitch({
         operator: op,
         confirmToken,
         siteNo,
         direction,
         circuits: Array.isArray(circuits) ? circuits : [],
+        wrongWay: Array.isArray(wrongWay) ? wrongWay : [],
         whyReason: whyReason || null,
         whyFrequency: whyFrequency || null,
         riskYes: !!riskYes,

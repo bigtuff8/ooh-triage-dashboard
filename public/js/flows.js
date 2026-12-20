@@ -22,7 +22,9 @@ const HIDDENCATS = [
     // OOHDASH-82 (design §6): aircon is not a top-level tile — it is reached from smart-entry keywords
     // (suggestion chip) and the in-context shortcut in the heating step. Both start the `aircon` flow,
     // whose only outcome is a captured referral to the IoT team (no dashboard control of AC).
-    { k: 'aircon', ic: '❄️', t: 'Air conditioning', d: 'Handled by the IoT team — captured and referred' }
+    { k: 'aircon', ic: '❄️', t: 'Air conditioning', d: 'Handled by the IoT team — captured and referred' },
+    { k: 'kitchen_keep', ic: '🔌', t: 'Keep kitchen equipment on later', d: 'Keep some or all kitchen circuits on past their timetable' },
+    { k: 'kitchen_off', ic: '🔌', t: 'Turn kitchen equipment off', d: 'Turn some or all kitchen circuits off' }
 ];
 const KEYWORDS = [
     { k: 'hotwater', words: ['hot water', 'no water', 'shower', 'tap', 'washing up', 'wash up'] },
@@ -1972,7 +1974,7 @@ function k170Role(d, mode, nowMs) {
         return 'ending';                                  // on with an end time (B, B-outside, E)
     }
     if (mode === 'off') {
-        if (st === 'off') return 'wrong-way';             // shows off, customer says on → P1
+        if (st === 'off') return 'cust-on';               // shows off, customer says on → tickable; wrong-way only if ticked
         return 'switch';                                  // on → can be ticked to turn off
     }
     return 'offline';
@@ -2097,7 +2099,7 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         const nextOffMs = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOff && d.tuya.schedule.nextOff.atMs;
 
         const disabledTitle = r === 'wrong-way'
-            ? (mode === 'on' ? 'Already shows as on — switching won\'t change it' : 'Already shows as off — wrong way')
+            ? 'Already shows as on — switching won\'t change it'
             : r === 'offline' ? 'Not connecting to us'
             : r === 'always' ? 'No timetable — stays on anyway'
             : r === 'off' ? 'Already off'
@@ -2113,8 +2115,8 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
 
         let ttTag = '';
         if (r === 'gap') ttTag = '<span class="tag red">Should be on</span>';
-        else if (r === 'wrong-way' && mode === 'on') ttTag = '<span class="tag red">Already on</span>';
-        else if (r === 'wrong-way' && mode === 'off') ttTag = '<span class="tag red">Already off</span>';
+        else if (r === 'wrong-way') ttTag = '<span class="tag red">Already on</span>';
+        else if (r === 'cust-on') ttTag = '<span class="tag amber">Customer says it\'s on</span>';
         else if (r === 'hold') ttTag = '<span class="tag violet">Off from here</span>';
         else if (r === 'cant-tell') ttTag = '<span class="tag amber">Can\'t tell</span>';
         else if (r === 'offline') ttTag = (d.tuya && (d.tuya.verdict === 'A' || d.tuya.verdict === 'D')) ? '<span class="tag red">Should be on</span>' : '<span class="tag grey">Not connecting</span>';
@@ -2131,8 +2133,9 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
             whyText = v === 'D' ? 'no timetable, meant to be on all the time'
                 : (lc && lc.time ? `should have come on at ${dyn(lc.time)}` : 'should be on by its timetable');
         } else if (r === 'wrong-way') {
-            const dir = mode === 'on' ? 'off' : 'on';
-            whyText = `<b style="color:#B91C1C">Customer says it's ${dir}, Lighthouse shows ${mode === 'on' ? 'on' : 'off'}.</b>`;
+            whyText = `<b style="color:#B91C1C">Customer says it's off, Lighthouse shows on.</b>`;
+        } else if (r === 'cust-on') {
+            whyText = `<b style="color:#92400E">Lighthouse shows off, customer says it's on. ${isT ? 'Ticked — this is a wrong-way fault.' : 'Tick to flag as a wrong-way fault.'}</b>`;
         } else if (r === 'hold') {
             const nt = d.tuya && d.tuya.schedule && d.tuya.schedule.nextOn;
             whyText = 'we turned it off from here earlier' + (nt && nt.time ? `, until ${dyn(nt.time)}` : '');
@@ -2181,14 +2184,17 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
                     ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Keep on until when? (required)</label><div class="chips">${slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('')}</div></div>`
                     : `<div class="alert warn small">No slots available after the circuit's off time before 01:00.</div>`;
             } else if (mode === 'off') {
-                // 'switch': "until it's next due on" or clock times before that
-                const untilDueChip = nextOnMs ? `<button class="chip${em === nextOnMs ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${nextOnMs})">Until it's next due on (${dyn(fmtKitchenTime(nextOnMs))})</button>` : '';
-                const slots = halfHourSlots(nowMs, nextOnMs ? Math.min(nextOnMs - 60000, latestMs) : latestMs).slice(0, 2);
-                const slotChips = slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('');
-                const chips = untilDueChip + slotChips;
-                timePicker = chips
-                    ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Off until when? (required)</label><div class="chips">${chips}</div></div>`
-                    : '';
+                if (r === 'switch') {
+                    // 'switch': "until it's next due on" or clock times before that
+                    const untilDueChip = nextOnMs ? `<button class="chip${em === nextOnMs ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${nextOnMs})">Until it's next due on (${dyn(fmtKitchenTime(nextOnMs))})</button>` : '';
+                    const slots = halfHourSlots(nowMs, nextOnMs ? Math.min(nextOnMs - 60000, latestMs) : latestMs).slice(0, 2);
+                    const slotChips = slots.map(t => `<button class="chip${em === t ? ' sel' : ''}" onclick="k170SetTime('${idJs(d.deviceId)}',${t})">Until ${dyn(fmtKitchenTime(t))}</button>`).join('');
+                    const chips = untilDueChip + slotChips;
+                    timePicker = chips
+                        ? `<div class="formrow" style="margin:3px 0 0"><label class="small">Off until when? (required)</label><div class="chips">${chips}</div></div>`
+                        : '';
+                }
+                // 'cust-on': no write, no time picker
             }
         }
 
@@ -2199,7 +2205,11 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
 
     // --- Classify for Say box and P1/P2 logic ---
     const tickedDevs = ks.filter(d => k170CanTick(k170Role(d, mode, nowMs)) && ticked[d.deviceId]);
-    const wrongWayDevs = ks.filter(d => k170Role(d, mode, nowMs) === 'wrong-way');
+    // For 'off' mode, wrong-way is 'cust-on' circuits that the agent has ticked (indicating customer says on)
+    // For other modes, wrong-way is the 'wrong-way' role (always P1, can't be ticked)
+    const wrongWayDevs = mode === 'off'
+        ? ks.filter(d => k170Role(d, mode, nowMs) === 'cust-on' && ticked[d.deviceId])
+        : ks.filter(d => k170Role(d, mode, nowMs) === 'wrong-way');
     const gapDevs = mode === 'on' ? ks.filter(d => k170Role(d, mode, nowMs) === 'gap') : [];
     const offlineDevs = ks.filter(d => k170Role(d, mode, nowMs) === 'offline');
     const isP1Immediate = gapDevs.length > 0 || wrongWayDevs.length > 0;
@@ -2214,14 +2224,14 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         }
         if (wrongWayDevs.length) {
             const ss = wrongWayDevs.length === 1 ? 'shows' : 'show'; const it = wrongWayDevs.length === 1 ? 'it' : 'them';
-            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as on, so switching ${it} again from here won't change anything. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as on, so switching ${it} again from here won't change anything. I'm raising it as urgent with the team now.</p>`);
         }
         if (isP1Immediate) sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
         const holdT = ks.filter(d => k170Role(d, 'on', nowMs) === 'hold' && ticked[d.deviceId]);
         if (holdT.length) sayParts.push(`<p>I'll put ${holdT.length === 1 ? 'it' : 'them'} back to normal now.</p>`);
         const dueT = ks.filter(d => k170Role(d, 'on', nowMs) === 'due' && ticked[d.deviceId]);
         if (dueT.length) {
-            const they = dueT.length === 1 ? 'it goes' : 'they go'; const its = dueT.length === 1 ? 'its' : 'their';
+            const they = dueT.length === 1 ? 'It goes' : 'They go'; const its = dueT.length === 1 ? 'its' : 'their';
             sayParts.push(`<p>I'll turn ${GrN(dueT)} on now. ${they} back to ${its} normal timetable when ${dueT.length === 1 ? 'it\'s' : 'they\'re'} next due on.</p>`);
         }
         const finT = ks.filter(d => (k170Role(d, 'on', nowMs) === 'finished' || k170Role(d, 'on', nowMs) === 'cant-tell') && ticked[d.deviceId]);
@@ -2251,7 +2261,7 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         }
         if (wrongWayDevs.length) {
             const ss = wrongWayDevs.length === 1 ? 'shows' : 'show';
-            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as off. The customer says ${wrongWayDevs.length === 1 ? 'it\'s' : 'they\'re'} still on. I'm raising it as urgent with the team now, so there's no need to call back.</p>`);
+            sayParts.push(`<p>From here ${wrongWayDevs.length === 1 ? 'the ' + dyn(kName(wrongWayDevs[0]).toLowerCase()) : GrN(wrongWayDevs)} already ${ss} as off. The customer says ${wrongWayDevs.length === 1 ? 'it\'s' : 'they\'re'} still on. I'm raising it as urgent with the team now.</p>`);
             sayParts.push('<p>You don\'t need to call us back; they\'ll pick it up as soon as they can.</p>');
         }
     }
@@ -2270,7 +2280,8 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
     // --- Confirm button (disabled unless all ticked circuits have a time where needed) ---
     const needsTime = d => {
         const r = k170Role(d, mode, nowMs);
-        return r !== 'gap' && r !== 'hold';
+        // 'gap', 'hold', 'cust-on' never need a time (no write or already-defined end)
+        return r !== 'gap' && r !== 'hold' && r !== 'cust-on';
     };
     const confirmReady = tickedDevs.length > 0 && tickedDevs.every(d => {
         if (!needsTime(d)) return true;
@@ -2279,14 +2290,20 @@ function k170PlanStep(ws, f, mode, ks, nowMs, latestMs) {
         return typeof endMs[d.deviceId] === 'number';
     });
     const dirLabel = mode === 'on' ? 'Turn on' : mode === 'keep' ? 'Keep on' : 'Turn off';
-    const confirmLabel = `${dirLabel} ${tickedDevs.length} circuit${tickedDevs.length !== 1 ? 's' : ''}${isP1Immediate && mode !== 'off' ? ' and raise P1' : isP1Immediate ? ' and raise P1' : ''}`;
+    // For 'off' mode: count only 'switch' ticked circuits in the action label; 'cust-on' ticked are wrong-way faults
+    const switchTickedN = mode === 'off'
+        ? ks.filter(d => k170Role(d, mode, nowMs) === 'switch' && ticked[d.deviceId]).length
+        : tickedDevs.length;
+    const confirmLabel = mode === 'off' && switchTickedN === 0 && isP1Immediate
+        ? 'Raise P1 (wrong-way fault)'
+        : `${dirLabel} ${mode === 'off' ? switchTickedN : tickedDevs.length} circuit${(mode === 'off' ? switchTickedN : tickedDevs.length) !== 1 ? 's' : ''}${isP1Immediate ? ' and raise P1' : ''}`;
     const confirmBtn = confirmReady
         ? (isP1Immediate ? p1WarnBox() : '') + `<button class="btn ${isP1Immediate ? 'danger' : 'primary'}" data-testid="k170-confirm" onclick="k170Confirm()">${esc(confirmLabel)}</button>`
         : `<button class="btn primary" disabled aria-disabled="true" data-testid="k170-confirm" title="${tickedDevs.length === 0 ? 'Tick at least one circuit first' : 'Pick a time for each ticked circuit first'}">${esc(tickedDevs.length > 0 ? confirmLabel : dirLabel + ' circuits')}</button>`;
 
     const hint = mode === 'on' ? 'Untick anything the customer doesn\'t need on.'
         : mode === 'keep' ? 'Tick what the customer wants kept on.'
-        : 'Tick what the customer wants off. If a circuit shows off but the customer says it\'s on, tick it too — that\'s a wrong-way fault.';
+        : 'Tick what the customer wants off. If the customer says a circuit is on but Lighthouse shows it off, tick it too — it goes in as a wrong-way fault (P1, nothing sent).';
 
     return `<div class="p170-list" data-testid="k170-plan">
   <div style="font-weight:600;margin-bottom:4px">What Lighthouse can see at ${dyn(ws.site.siteName)} right now</div>
@@ -2349,8 +2366,22 @@ function k170FireSwitch(ws, f, mode, ks) {
     const nowMs = Date.now();
     const reasonLabels = { earlier: 'opening earlier', later: 'staying open later', event: 'a private event', prep: 'prep or a delivery', clean: 'cleaning down', other: f.data.whyOther || 'something else' };
 
+    // Build wrongWay array: for 'on' — circuits showing on (can't be ticked); for 'off' — ticked circuits showing off (cust-on role)
+    const wrongWayIds = [];
+    if (mode === 'on') {
+        ks.forEach(d => { if (k170Role(d, 'on', nowMs) === 'wrong-way') wrongWayIds.push(d.deviceId); });
+    } else if (mode === 'off') {
+        ks.forEach(d => { if (k170Role(d, 'off', nowMs) === 'cust-on' && ticked[d.deviceId]) wrongWayIds.push(d.deviceId); });
+    }
+    // Store for step 8 check in k170ResultHtml
+    f.data._k170_wrongWay = wrongWayIds;
+
+    // Writable circuits: ticked, can tick, and NOT cust-on (wrong-way never gets a write)
     const circuits = ks
-        .filter(d => k170CanTick(k170Role(d, mode, nowMs)) && ticked[d.deviceId])
+        .filter(d => {
+            const r = k170Role(d, mode, nowMs);
+            return k170CanTick(r) && r !== 'cust-on' && ticked[d.deviceId];
+        })
         .map(d => {
             let em = endMs[d.deviceId];
             if (em === 'timetable') em = null;
@@ -2358,7 +2389,7 @@ function k170FireSwitch(ws, f, mode, ks) {
             return { deviceId: d.deviceId, endMs: (typeof em === 'number' ? em : null) };
         });
 
-    if (!circuits.length) {
+    if (!circuits.length && !wrongWayIds.length) {
         return infoBox('No circuits ticked. Go back and tick at least one.') +
             `<button class="btn" onclick="state.flow.data._confirmed=null;state.flow.data._whyDone=null;state.flow.data._howOftenDone=null;render()">Back</button>`;
     }
@@ -2368,6 +2399,7 @@ function k170FireSwitch(ws, f, mode, ks) {
         confirmToken: state.confirmToken,
         direction: mode,
         circuits,
+        wrongWay: wrongWayIds,
         whyReason: f.data.whyReason ? (reasonLabels[f.data.whyReason] || f.data.whyReason) : null,
         whyFrequency: f.data.whyFreq || null,
         riskYes: !!(f.data.riskYes),
@@ -2458,12 +2490,99 @@ function k170ResultHtml(ws, f, mode, ks) {
         ? `<p class="after-line"><b>For circuits that didn't confirm:</b> the override button on the PowerPause panel brings each one on until the next timetable change. ${guideLink()}</p>`
         : '';
 
-    const headline = mode === 'on' ? 'Kitchen circuits turned on' : mode === 'keep' ? 'Kitchen circuits kept on' : 'Kitchen circuits turned off';
+    const doneWord = mode === 'on' ? 'turned on' : mode === 'keep' ? 'kept on' : 'turned off';
+    const headline = !circuitResults.length
+        ? 'Raised as urgent — nothing was switched'
+        : confirmedN === circuitResults.length ? 'Kitchen circuits ' + doneWord
+        : confirmedN ? confirmedN + ' of ' + circuitResults.length + ' kitchen circuits ' + doneWord
+        : 'Kitchen circuits not confirmed yet';
+
+    // Step 8: check for wrong-way circuits after the result (design section 4 step 8 / section 5)
+    const wrongWayIds = f.data._k170_wrongWay || [];
+    const step8Html = k170Step8Html(mode, wrongWayIds, ks, tkt ? tkt.id : null);
 
     return afterCard('k170-result', headline, tkt ? tkt.id : null,
         (circuitRows ? `<div data-testid="k170-circuit-results" style="margin:4px 0">${circuitRows}</div>` : '') + priorityNote + panelHtml,
         script) +
+        step8Html +
         '%%NOTESPOST%%' + outButtons();
+}
+
+/**
+ * Builds the step 8 wrong-way check HTML shown after the result card.
+ * Design: section 4 step 8 (on flow) and section 5 (off flow).
+ * - 'on' direction: Lighthouse shows on, customer says off → "Have they come on now?"
+ * - 'off' direction: Lighthouse shows off, customer says on → switch off at appliance if safe
+ */
+function k170Step8Html(mode, wrongWayIds, ks, ticketId) {
+    if (!wrongWayIds || !wrongWayIds.length) return '';
+    const wrongWayDevs = wrongWayIds.map(id => ks.find(d => d.deviceId === id)).filter(Boolean);
+    if (!wrongWayDevs.length) return '';
+    const kName = d => k170Name(d);
+    const idJs = id => String(id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const tktArg = ticketId ? String(ticketId) : '';
+    let html = '';
+    for (const d of wrongWayDevs) {
+        const did = idJs(d.deviceId);
+        const divId = 'k170s8_' + String(d.deviceId).replace(/[^a-z0-9]/gi, '_');
+        if (mode === 'on') {
+            // Lighthouse shows on, customer says off. "Have they come on now?"
+            html += `<div data-testid="k170-step8-on" id="${divId}" style="margin-top:10px;padding:10px;border:1px solid var(--border-light,#E2E8F0);border-radius:6px">
+  <div style="font-weight:600;margin-bottom:4px">${dyn(kName(d))}: Have they come on now?</div>
+  <div class="chips">
+    <button class="chip" data-testid="k170-step8-yes" onclick="k170Step8Check('${divId}','${tktArg}','${did}','on','yes')">Yes</button>
+    <button class="chip" data-testid="k170-step8-no" onclick="k170Step8Check('${divId}','${tktArg}','${did}','on','no')">No</button>
+  </div>
+  <div class="small" style="color:var(--text-secondary);margin-top:4px">Don't use the panel button for these — pressing it could turn them off.</div>
+</div>`;
+        } else if (mode === 'off') {
+            // Lighthouse shows off, customer says on. Ask to switch off at appliance.
+            html += `<div data-testid="k170-step8-off" id="${divId}" style="margin-top:10px;padding:10px;border:1px solid var(--border-light,#E2E8F0);border-radius:6px">
+  <div style="font-weight:600;margin-bottom:4px">${dyn(kName(d))}: Ask the customer to switch it off at the appliance if it's safe to do so.</div>
+  <div class="small" style="color:var(--text-secondary);margin-bottom:6px">Don't use the panel button for these — pressing it could turn them off.</div>
+  <div class="chips">
+    <button class="chip" data-testid="k170-step8-ack" onclick="k170Step8Check('${divId}','${tktArg}','${did}','off','ack')">Done — noted</button>
+  </div>
+</div>`;
+        }
+    }
+    return html;
+}
+
+/**
+ * onclick handler for step 8 wrong-way check buttons.
+ * Updates the UI and appends the agent's answer to the ticket via the existing
+ * /api/tickets/:id/notes (kind='additional-notes') path (OOHDASH-119).
+ */
+function k170Step8Check(divId, ticketId, deviceId, direction, answer) {
+    const el = document.getElementById(divId);
+    if (!el) return;
+    let resultHtml = '';
+    let noteText = null;
+    if (direction === 'on') {
+        if (answer === 'yes') {
+            resultHtml = '<div class="alert info" data-testid="k170-step8-result">Customer confirmed it\'s come on. Noted.</div>';
+            noteText = 'Wrong-way check: customer confirmed it has now come on.';
+        } else {
+            resultHtml = '<div data-testid="k170-step8-result"><div class="alert warn" style="margin-bottom:4px">Still off — ask the customer to check the fuse board.</div><div class="small">If there\'s no power at all, they\'ll need an electrician. Don\'t use the panel button for these circuits.</div></div>';
+            noteText = 'Wrong-way check: customer says it\'s still off — fuse board check advised.';
+        }
+    } else if (direction === 'off') {
+        resultHtml = '<div class="alert info" data-testid="k170-step8-result">Noted — customer asked to switch off at the appliance.</div>';
+        noteText = 'Wrong-way check: customer asked to switch off at the appliance.';
+    }
+    el.innerHTML = resultHtml;
+    if (ticketId && noteText) {
+        api.post('/api/tickets/' + ticketId + '/notes', {
+            body: noteText,
+            kind: 'additional-notes',
+            idempotencyKey: 'k170s8-' + deviceId + '-' + answer + '-' + Date.now()
+        }).catch(() => {
+            el.insertAdjacentHTML('beforeend', '<div class="alert warn" data-testid="k170-step8-note-failed" style="margin-top:4px">This couldn\'t be added to the ticket. Type it in the notes box below.</div>');
+        });
+    } else if (noteText) {
+        el.insertAdjacentHTML('beforeend', '<div class="alert warn" data-testid="k170-step8-note-failed" style="margin-top:4px">There\'s no ticket to add this to. Type it in the notes box below.</div>');
+    }
 }
 
 /* ------------------------ flow renderers ------------------------ */
