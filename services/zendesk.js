@@ -726,7 +726,9 @@ export async function createKitchenSwitchTicket({ operator, siteNo, siteName, di
     const confirmedCircuits = circuits.filter(c => c.outcome === 'confirmed');
     const faultCircuits = circuits.filter(c => c.outcome === 'not-confirmed' || c.outcome === 'offline');
 
-    const subjectBase = `Kitchen equipment ${dirLabel} — ${confirmedCircuits.length} of ${nCircuits} confirmed`;
+    const subjectBase = nCircuits
+        ? `Kitchen equipment ${dirLabel} — ${confirmedCircuits.length} of ${nCircuits} confirmed`
+        : `Kitchen equipment shows the wrong way — nothing switched`;
     const subject = priority === 'P1' ? `URGENT: ${subjectBase}` : subjectBase;
 
     const lines = [];

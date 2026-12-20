@@ -2490,7 +2490,12 @@ function k170ResultHtml(ws, f, mode, ks) {
         ? `<p class="after-line"><b>For circuits that didn't confirm:</b> the override button on the PowerPause panel brings each one on until the next timetable change. ${guideLink()}</p>`
         : '';
 
-    const headline = mode === 'on' ? 'Kitchen circuits turned on' : mode === 'keep' ? 'Kitchen circuits kept on' : 'Kitchen circuits turned off';
+    const doneWord = mode === 'on' ? 'turned on' : mode === 'keep' ? 'kept on' : 'turned off';
+    const headline = !circuitResults.length
+        ? 'Raised as urgent — nothing was switched'
+        : confirmedN === circuitResults.length ? 'Kitchen circuits ' + doneWord
+        : confirmedN ? confirmedN + ' of ' + circuitResults.length + ' kitchen circuits ' + doneWord
+        : 'Kitchen circuits not confirmed yet';
 
     // Step 8: check for wrong-way circuits after the result (design section 4 step 8 / section 5)
     const wrongWayIds = f.data._k170_wrongWay || [];

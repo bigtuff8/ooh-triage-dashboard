@@ -518,3 +518,18 @@ test('kitchen_off: cust-on ticked circuits go into wrongWay array, not into circ
     // The filter for writable circuits must exclude cust-on
     assert.match(src, /r !== 'cust-on'/, 'k170FireSwitch writable-circuit filter must exclude cust-on');
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 15: no false success when nothing was switched
+// ════════════════════════════════════════════════════════════════════════════
+
+test('result headline does not claim a switch when no circuits were written', () => {
+    const src = readFileSync(new URL('../public/js/flows.js', import.meta.url), 'utf8');
+    assert.match(src, /!circuitResults\.length\s*\n?\s*\? 'Raised as urgent — nothing was switched'/);
+    assert.doesNotMatch(src, /const headline = mode === 'on' \? 'Kitchen circuits turned on'/);
+});
+
+test('ticket subject does not claim a switch when no circuits were written', () => {
+    const src = readFileSync(new URL('../services/zendesk.js', import.meta.url), 'utf8');
+    assert.match(src, /shows the wrong way — nothing switched/);
+});
