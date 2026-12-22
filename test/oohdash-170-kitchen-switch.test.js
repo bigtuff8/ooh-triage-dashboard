@@ -612,3 +612,68 @@ test('config.js: kitchen switch is off unless OOH_KITCHEN_SWITCH_ENABLED is exac
     const src = readFileSync(new URL('../config.js', import.meta.url), 'utf8');
     assert.match(src, /OOH_KITCHEN_SWITCH_ENABLED \?\? ''\)\.trim\(\)\.toLowerCase\(\) === 'true'/);
 });
+
+// ════════════════════════════════════════════════════════════════════════════
+// SECTION 17: due-on hold skip guard (Fix 4 — OOHDASH-170 revert bug)
+//
+// Design §revert table: "Due on later today, 'until it's due on' → Its next on time;
+// the timetable then keeps it on → Nothing to revert: the timetable state is already on."
+// The "only until HH:MM" option (endMs < nextOn.atMs) must still revert.
+// ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * Mirrors the skip-revert guard added to dispatchKitchenSwitch in control.js.
+ * Returns true when the override hold must NOT be scheduled.
+ */
+function shouldSkipRevert(direction, placement, nextOnAtMs, endMs) {
+    return direction === 'on'
+        && placement === 'due-on'
+        && nextOnAtMs != null
+        && endMs >= nextOnAtMs - 60000;  // 60 s tolerance
+}
+
+test('skip-revert: on + due-on + endMs == nextOn → no hold scheduled', () => {
+    // Client sent endMs = nextOn.atMs (the "Until HH:MM (when it's due on)" option).
+    // The timetable turns the circuit on at that moment; a revert-to-off would fight it.
+    const nextOnAtMs = utcMs(2026, 12, 17, 17, 0);
+    assert.equal(shouldSkipRevert('on', 'due-on', nextOnAtMs, nextOnAtMs), true,
+        'hold must be skipped when endMs equals nextOn');
+});
+
+test('skip-revert: on + due-on + endMs well before nextOn → hold IS scheduled', () => {
+    // Client sent a clock time before nextOn (the "only until HH:MM" option — reverts to off).
+    const nextOnAtMs = utcMs(2026, 12, 17, 17, 0);
+    const endMs      = utcMs(2026, 12, 17, 16, 0);  // 1 hour before nextOn, > 60 s before
+    assert.equal(shouldSkipRevert('on', 'due-on', nextOnAtMs, endMs), false,
+        'hold must NOT be skipped when endMs is well before nextOn');
+});
+
+test('skip-revert: off + any endMs → hold IS scheduled (off reverting to on is correct)', () => {
+    // direction 'off' means revertValue = true (turn back on); that is always correct.
+    const nextOnAtMs = utcMs(2026, 12, 17, 17, 0);
+    const endMs      = nextOnAtMs; // same value as nextOn — still must revert
+    assert.equal(shouldSkipRevert('off', 'due-on', nextOnAtMs, endMs), false,
+        'hold must never be skipped for direction off');
+});
+
+test('skip-revert: on + finished placement → hold IS scheduled', () => {
+    // 'finished' circuits have no upcoming nextOn before 01:00 — they should still revert.
+    const nextOnAtMs = utcMs(2026, 12, 18, 9, 0); // next day, beyond the 01:00 cap
+    assert.equal(shouldSkipRevert('on', 'finished', nextOnAtMs, nextOnAtMs), false,
+        'hold must not be skipped for finished placement');
+});
+
+test('skip-revert: on + on-now placement → hold IS scheduled', () => {
+    // 'on-now' circuits are targeted by keep/off, not on; placement guard must not fire.
+    const nextOnAtMs = utcMs(2026, 12, 17, 17, 0);
+    assert.equal(shouldSkipRevert('on', 'on-now', nextOnAtMs, nextOnAtMs), false,
+        'hold must not be skipped for on-now placement');
+});
+
+test('control.js: skip-revert guard references due-on placement and 60 s tolerance', () => {
+    const src = readFileSync(new URL('../services/control.js', import.meta.url), 'utf8');
+    assert.match(src, /skipRevert/, 'dispatchKitchenSwitch must declare a skipRevert variable');
+    assert.match(src, /due-on/, 'skipRevert guard must reference the due-on placement string');
+    assert.match(src, /60000/, 'skipRevert guard must apply the 60 s nextOn tolerance');
+    assert.match(src, /if \(!skipRevert\)/, 'hold scheduling must be gated on !skipRevert');
+});
