@@ -901,6 +901,11 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
     // The switch value: true for on/keep, false for off
     const switchValue = direction !== 'off';
 
+    // Import kitchen-switch helpers here so they are available both during the write loop
+    // (hold-skip check) and after the loop (priority / ticket calculations).
+    const { determinePriority, circuitPlacement, needsIoTContact: iotContactCheck } = await import('./kitchen-switch.js');
+    const nowMs = Date.now();
+
     for (let i = 0; i < circuits.length; i++) {
         const { deviceId, endMs } = circuits[i];
         if (i > 0) await new Promise(r => setTimeout(r, writeGapMs));
@@ -958,38 +963,50 @@ export async function dispatchKitchenSwitch({ operator, confirmToken, siteNo, di
 
         circuitResults.push({ deviceId, outcome: confirmed ? 'confirmed' : 'not-confirmed' });
 
-        // Schedule timed hold for circuits with endMs (the override worker reverts at endMs)
+        // Schedule timed hold for circuits with endMs (the override worker reverts at endMs).
+        // Exception (design §revert table): for direction 'on', do NOT schedule a revert when
+        // the circuit is 'due-on' (timetable turns it on later today) and endMs is at or after
+        // the device's own nextOn time.  At that moment the timetable takes over; reverting to
+        // off would immediately fight the schedule.  The "only until HH:MM" option (endMs well
+        // before nextOn.atMs) must still revert — that case is unaffected.
         if (endMs && endMs > Date.now()) {
-            const holdAction = {
-                actionId,
-                operator,
-                siteNo: site.siteNo,
-                siteName: site.siteName,
-                deviceId,
-                zone: device.zone || null,
-                deviceType: device.deviceType || 'tuya',
-                attribute: check.attribute,
-                value: check.value,
-                revertValue: !check.value,
-                previousValue: !check.value,
-                ticketId: null,     // set after ticket creation
-                hold: {
-                    revertAt: new Date(endMs).toISOString(),
-                    label: `Kitchen ${direction} ${device.zone || deviceId} until ${new Date(endMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+            const _nextOnAtMs = device.tuya?.schedule?.nextOn?.atMs ?? null;
+            const _placement  = circuitPlacement(device, direction, nowMs);
+            const skipRevert  = direction === 'on'
+                && _placement === 'due-on'
+                && _nextOnAtMs != null
+                && endMs >= _nextOnAtMs - 60000;    // 60 s tolerance
+            if (!skipRevert) {
+                const holdAction = {
+                    actionId,
+                    operator,
+                    siteNo: site.siteNo,
+                    siteName: site.siteName,
+                    deviceId,
+                    zone: device.zone || null,
+                    deviceType: device.deviceType || 'tuya',
+                    attribute: check.attribute,
+                    value: check.value,
+                    revertValue: !check.value,
+                    previousValue: !check.value,
+                    ticketId: null,     // set after ticket creation
+                    hold: {
+                        revertAt: new Date(endMs).toISOString(),
+                        label: `Kitchen ${direction} ${device.zone || deviceId} until ${new Date(endMs).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}`
+                    }
+                };
+                try {
+                    const oid = await scheduleOverride(holdAction);
+                    holdIds.push({ deviceId, overrideId: oid });
+                } catch (err) {
+                    console.error(`[CONTROL] Kitchen hold persist failed for ${deviceId}: ${err.message}`);
                 }
-            };
-            try {
-                const oid = await scheduleOverride(holdAction);
-                holdIds.push({ deviceId, overrideId: oid });
-            } catch (err) {
-                console.error(`[CONTROL] Kitchen hold persist failed for ${deviceId}: ${err.message}`);
             }
         }
     }
 
     // Determine priority using per-circuit placements (via tested kitchen-switch helpers)
-    const { determinePriority, circuitPlacement, needsIoTContact: iotContactCheck } = await import('./kitchen-switch.js');
-    const nowMs = Date.now();
+    // (helpers and nowMs already imported/captured before the loop above)
 
     // Validate wrong-way IDs against site devices; build placements and circuit list for ticket
     const wrongWayIds = Array.isArray(wrongWay) ? wrongWay : [];
