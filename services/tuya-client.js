@@ -68,6 +68,7 @@ const BUCKET_REFILL_MS = 1000;
 let _tokens = BUCKET_CAPACITY;
 let _lastRefill = Date.now();
 const _waitQueue = [];
+let _drainTimer = null;
 
 function _refillBucket() {
     const now = Date.now();
@@ -88,27 +89,38 @@ function _tryAcquire() {
     return true;
 }
 
-function _release() {
-    _inFlight--;
-    // Drain the wait queue
+function _drain() {
     while (_waitQueue.length && _tryAcquire()) {
-        const resolve = _waitQueue.shift();
-        resolve();
+        const wake = _waitQueue.shift();
+        wake();
     }
-    if (_waitQueue.length && _inFlight < MAX_IN_FLIGHT) {
-        // If we released but didn't drain (bucket empty), schedule a retry
+    // Bucket empty but slots free: retry when the bucket refills, so waiters are not stranded
+    // until the next release.
+    if (_waitQueue.length && _inFlight < MAX_IN_FLIGHT && !_drainTimer) {
+        _drainTimer = setTimeout(() => { _drainTimer = null; _drain(); }, BUCKET_REFILL_MS);
+        if (_drainTimer.unref) _drainTimer.unref();
     }
+}
+
+function _release() {
+    _inFlight = Math.max(0, _inFlight - 1);
+    _drain();
 }
 
 function _acquireSlot(timeoutMs) {
     if (_tryAcquire()) return Promise.resolve();
     return new Promise((resolve, reject) => {
+        // The queued entry must be the SAME function the timeout removes. (Before 1.8.2 the timeout
+        // looked for `resolve` but the queue held a wrapper, so timed-out waiters stayed queued, were
+        // later woken, took a slot and never released it: after 4 such leaks every call was refused.)
+        const waiter = () => { clearTimeout(timer); resolve(); };
         const timer = setTimeout(() => {
-            const idx = _waitQueue.indexOf(resolve);
+            const idx = _waitQueue.indexOf(waiter);
             if (idx >= 0) _waitQueue.splice(idx, 1);
             reject(Object.assign(new Error('[TUYA] Rate limit: too many concurrent requests'), { reason: 'rate-limited' }));
         }, timeoutMs);
-        _waitQueue.push(() => { clearTimeout(timer); resolve(); });
+        _waitQueue.push(waiter);
+        _drain();
     });
 }
 
@@ -307,8 +319,18 @@ export function _resetForTest() {
     _tokens = BUCKET_CAPACITY;
     _lastRefill = Date.now();
     _waitQueue.length = 0;
+    if (_drainTimer) { clearTimeout(_drainTimer); _drainTimer = null; }
 }
 
 export function _getBreakerState() {
     return { open: Date.now() < _breakerOpenUntil, openUntil: _breakerOpenUntil };
+}
+
+// Exported for testing only (1.8.2 limiter leak regression tests)
+export function _limiterForTest() {
+    return {
+        acquire: _acquireSlot,
+        release: _release,
+        state: () => ({ inFlight: _inFlight, queued: _waitQueue.length, tokens: _tokens })
+    };
 }
